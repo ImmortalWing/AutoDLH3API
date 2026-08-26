@@ -1,0 +1,201 @@
+// 提示词库模块：列表/搜索/编辑弹层/效果图上传/从预设导入/从历史记录导入
+
+let PLIB = [];
+let editingId = "", editingImage = "", editingMediaFile = "";
+
+const newPromptId = () => "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+function plibStatus(text, cls) { const el = $("plibStatus"); el.textContent = text; el.className = cls || ""; }
+function plibEditMsg(text) { $("plibEditMsg").textContent = text || ""; }
+
+async function loadPromptLib() {
+  try { PLIB = JSON.parse(await window.goGetPrompts()) || []; } catch (e) { PLIB = []; }
+  renderPromptLib();
+}
+
+function renderPromptLib() {
+  const grid = $("plibGrid");
+  grid.innerHTML = "";
+  grid._cards = [];
+  const kw = ($("plibFilter").value || "").trim().toLowerCase();
+  const list = PLIB.filter(e => !kw || e.name.toLowerCase().includes(kw) || (e.content || "").toLowerCase().includes(kw));
+  if (!list.length) {
+    grid.innerHTML = '<div class="hist-empty">暂无提示词，点击"新建"，或从预设 / 历史记录导入</div>';
+    return;
+  }
+  list.forEach(e => {
+    const card = document.createElement("div");
+    card.className = "hist-card";
+
+    const media = document.createElement("div");
+    media.className = "hist-media";
+    if (e.image && PROMPTS_BASE) {
+      media.appendChild(makeMediaEl(PROMPTS_BASE + encodeURIComponent(e.image)));
+      watchMasonryMedia(media, grid);
+    } else if (e.media_file && FILE_BASE) {
+      media.appendChild(makeMediaEl(FILE_BASE + encodeURIComponent(e.media_file)));
+      watchMasonryMedia(media, grid);
+    } else {
+      media.innerHTML = '<div class="fail" style="color:var(--text-faint)">无预览</div>';
+    }
+    card.appendChild(media);
+
+    const body = document.createElement("div");
+    body.className = "hist-body";
+    body.innerHTML =
+      `<div class="wfname">${esc(e.name)}</div>` +
+      (e.content ? `<div class="hprompt" title="${esc(e.content)}">${esc(e.content)}</div>` : "") +
+      `<div class="meta">${esc(e.created_at || "")}</div>`;
+    card.appendChild(body);
+
+    const foot = document.createElement("div");
+    foot.style.cssText = "align-self:flex-end;display:flex;gap:12px";
+
+    const use = document.createElement("button");
+    use.className = "hist-del";
+    use.textContent = "使用";
+    use.onclick = () => usePrompt(e);
+    foot.appendChild(use);
+
+    const edit = document.createElement("button");
+    edit.className = "hist-del";
+    edit.textContent = "编辑";
+    edit.onclick = () => openPromptEditor(e.id);
+    foot.appendChild(edit);
+
+    const del = document.createElement("button");
+    del.className = "hist-del";
+    del.textContent = "删除";
+    del.onclick = async () => {
+      if (!confirm(`删除提示词"${e.name}"？`)) return;
+      await window.goDeletePrompt(e.id);
+      loadPromptLib();
+    };
+    foot.appendChild(del);
+
+    card.appendChild(foot);
+    grid._cards.push(card);
+  });
+  masonryLayout(grid);
+}
+
+// 一键回填到生成页
+function usePrompt(e) {
+  $("prompt").value = e.content || "";
+  autoGrow($("prompt"));
+  updatePromptCount();
+  saveSettings();
+  showTab("gen");
+  setStatus(`已填入提示词：${e.name}`, "ok");
+}
+
+// ---------- 提示词编辑弹层 ----------
+function openPromptEditor(id) {
+  const e = PLIB.find(x => x.id === id);
+  editingId = id || newPromptId();
+  editingImage = e ? e.image || "" : "";
+  editingMediaFile = e ? e.media_file || "" : "";
+  $("plibName").value = e ? e.name : "";
+  $("plibContent").value = e ? e.content : "";
+  plibEditMsg("");
+  renderPlibImgPreview();
+  $("plibEditorMask").classList.remove("hidden");
+}
+
+function closePromptEditor() { $("plibEditorMask").classList.add("hidden"); }
+
+$("plibEditorMask").addEventListener("click", e => {
+  if (e.target === $("plibEditorMask")) closePromptEditor();
+});
+$("plibPresetMask").addEventListener("click", e => {
+  if (e.target === $("plibPresetMask")) $("plibPresetMask").classList.add("hidden");
+});
+
+function renderPlibImgPreview() {
+  const el = $("plibImgPreview");
+  el.innerHTML = "";
+  if (editingImage && PROMPTS_BASE) {
+    const img = document.createElement("img");
+    img.src = PROMPTS_BASE + encodeURIComponent(editingImage) + "?t=" + Date.now();
+    el.appendChild(img);
+  } else if (editingMediaFile && FILE_BASE) {
+    el.appendChild(makeMediaEl(FILE_BASE + encodeURIComponent(editingMediaFile)));
+  } else {
+    el.innerHTML = '<div class="none">暂无效果图</div>';
+  }
+}
+
+async function pickPromptImage() {
+  const r = await window.goPickPromptImage(editingId);
+  if (!r) return;
+  if (r.startsWith("!")) { plibEditMsg("上传失败: " + r.slice(1)); return; }
+  editingImage = r;
+  plibEditMsg("");
+  renderPlibImgPreview();
+}
+
+function clearPromptImage() {
+  editingImage = "";
+  renderPlibImgPreview();
+}
+
+async function savePromptEntry() {
+  const name = $("plibName").value.trim();
+  if (!name) { plibEditMsg("请输入名称"); return; }
+  const err = await window.goSavePrompt(JSON.stringify({
+    id: editingId,
+    name,
+    content: $("plibContent").value,
+    image: editingImage,
+    media_file: editingMediaFile
+  }));
+  if (err) { plibEditMsg("保存失败: " + err); return; }
+  closePromptEditor();
+  plibStatus(`已保存提示词：${name}`, "ok");
+  loadPromptLib();
+}
+
+// ---------- 从预设导入 ----------
+function showPresetPicker() {
+  const el = $("plibPresetList");
+  el.innerHTML = "";
+  const withPrompt = PRESETS.filter(p => (p.prompt || "").trim());
+  if (!withPrompt.length) {
+    el.innerHTML = '<div class="hist-empty">没有包含提示词的预设</div>';
+  }
+  withPrompt.forEach(p => {
+    const d = document.createElement("div");
+    d.className = "preset-item";
+    d.innerHTML =
+      `<div style="min-width:0"><div class="pname">${esc(p.name)}</div>` +
+      `<div class="pmeta">${esc((p.prompt || "").slice(0, 40))}</div></div>` +
+      `<span class="psave">导入</span>`;
+    d.title = p.prompt || "";
+    d.querySelector(".psave").onclick = () => importFromPresets(p.name);
+    el.appendChild(d);
+  });
+  $("plibPresetMask").classList.remove("hidden");
+}
+
+async function importFromPresets(name) {
+  const r = await window.goImportPresetPrompts(name || "");
+  $("plibPresetMask").classList.add("hidden");
+  if (r.startsWith("!")) { plibStatus(r.slice(1), "error"); return; }
+  plibStatus(r, "ok");
+  loadPromptLib();
+}
+
+// 历史记录 → 提示词库：内容取历史 prompt，预览取第一个生成结果文件
+async function saveHistoryAsPrompt(e) {
+  const okFile = (e.files || []).find(f => f);
+  const err = await window.goSavePrompt(JSON.stringify({
+    id: newPromptId(),
+    name: (e.prompt || "").trim().slice(0, 20) || "未命名",
+    content: e.prompt || "",
+    image: "",
+    media_file: okFile ? fileName(okFile) : ""
+  }));
+  if (err) { alert("保存失败: " + err); return; }
+  showTab("prompts");
+  plibStatus("已从历史记录导入提示词", "ok");
+}

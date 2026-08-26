@@ -1,0 +1,165 @@
+// 历史 / 预设 / 提示词库 / 界面设置 相关绑定
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	webview "github.com/webview/webview_go"
+
+	"h3api/internal/store"
+	"h3api/internal/win"
+)
+
+func (a *App) bindData(w webview.WebView) {
+	history, settings, presets, promptLib := a.History, a.Settings, a.Presets, a.PromptLib
+
+	// 保存界面设置（提示词、时长、分辨率、工作流、平台）
+	w.Bind("goSaveSettings", func(settingsJSON string) string {
+		if err := settings.Update(settingsJSON); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+
+	w.Bind("goGetHistory", func() string {
+		return history.JSON()
+	})
+
+	w.Bind("goDeleteHistory", func(taskID string) string {
+		if history.Delete(taskID) {
+			return ""
+		}
+		return "记录不存在"
+	})
+
+	// 预设
+	w.Bind("goGetPresets", func() string {
+		return presets.JSON()
+	})
+	w.Bind("goSavePreset", func(presetJSON string) string {
+		if err := presets.Save(presetJSON); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+	w.Bind("goDeletePreset", func(name string) string {
+		if presets.Delete(name) {
+			return ""
+		}
+		return "预设不存在"
+	})
+
+	// 预设导出/导入：约定返回 空串=用户取消，"!"开头=错误，其余=成功提示
+	// name 非空且存在同名预设时只导出该条，默认文件名取预设名；否则导出全部
+	w.Bind("goExportPresets", func(name string) string {
+		data := presets.Export()
+		defName := "presets.json"
+		if name != "" {
+			if single, ok := presets.ExportOne(name); ok {
+				data = single
+				defName = store.SanitizeFileName(name) + ".json"
+			}
+		}
+		path, canceled, err := win.FileDialog(w.Window(), true, "导出预设", defName, "JSON 文件|*.json", "json")
+		if err != nil {
+			return "!" + err.Error()
+		}
+		if canceled {
+			return ""
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			return "!" + err.Error()
+		}
+		return "已导出预设"
+	})
+	w.Bind("goImportPresets", func() string {
+		path, canceled, err := win.FileDialog(w.Window(), false, "导入预设", "", "JSON 文件|*.json", "json")
+		if err != nil {
+			return "!" + err.Error()
+		}
+		if canceled {
+			return ""
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return "!" + err.Error()
+		}
+		n, total, err := presets.Import(b)
+		if err != nil {
+			return "!" + err.Error()
+		}
+		return fmt.Sprintf("已导入 %d 条预设，共 %d 条", n, total)
+	})
+
+	// 提示词库
+	w.Bind("goGetPrompts", func() string {
+		return promptLib.JSON()
+	})
+	w.Bind("goSavePrompt", func(entryJSON string) string {
+		if err := promptLib.Save(entryJSON); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+	w.Bind("goDeletePrompt", func(id string) string {
+		if promptLib.Delete(id) {
+			return ""
+		}
+		return "提示词不存在"
+	})
+
+	// 上传效果图：返回 空串=用户取消，"!"开头=错误，其余=prompts/ 目录内文件名
+	w.Bind("goPickPromptImage", func(id string) string {
+		if id == "" {
+			return "!缺少条目 ID"
+		}
+		path, canceled, err := win.FileDialog(w.Window(), false, "选择效果图", "", "图片文件|*.png;*.jpg;*.jpeg;*.webp;*.gif", "")
+		if err != nil {
+			return "!" + err.Error()
+		}
+		if canceled {
+			return ""
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "!" + err.Error()
+		}
+		name, err := promptLib.SaveImage(id, data, filepath.Ext(path))
+		if err != nil {
+			return "!" + err.Error()
+		}
+		return name
+	})
+
+	// 从预设导入提示词：name 为空时导入全部；跳过提示词为空的预设，返回成功提示
+	w.Bind("goImportPresetPrompts", func(name string) string {
+		imported := 0
+		for i, p := range presets.List() {
+			if name != "" && p.Name != name {
+				continue
+			}
+			if strings.TrimSpace(p.Prompt) == "" {
+				continue
+			}
+			e := store.PromptEntry{
+				ID:      fmt.Sprintf("pp%x-%d", time.Now().UnixNano(), i),
+				Name:    p.Name,
+				Content: p.Prompt,
+			}
+			b, _ := json.Marshal(e)
+			if err := promptLib.Save(string(b)); err != nil {
+				return "!" + err.Error()
+			}
+			imported++
+		}
+		if imported == 0 {
+			return "!没有可导入的预设（预设不存在或提示词为空）"
+		}
+		return fmt.Sprintf("已导入 %d 条提示词", imported)
+	})
+}

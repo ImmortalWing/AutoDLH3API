@@ -1,0 +1,16 @@
+# 配置与用户数据（含 token，勿提交）
+config.json
+history.json
+settings.json
+presets.json
+prompts.json
+prompts/
+上下抖动.json
+
+# 生成结果与构建产物
+output/
+dist/
+h3api.exe
+h3api-gui.exe
+h3api-gui.exe~
+comfyui_api.html

@@ -1,0 +1,45 @@
+// 设置页模块：主题切换（含按时间自动）+ 配置面板
+
+// ---------- 主题（存入 settings.json；未手动设置时按时间自动：8:00-24:00 深色，0:00-8:00 浅色） ----------
+let THEME = ""; // 手动设置值："dark"/"light"；空串=按时间自动
+const autoTheme = () => { const h = new Date().getHours(); return (h >= 8 && h < 24) ? "dark" : "light"; };
+function applyTheme(t) {
+  THEME = (t === "light" || t === "dark") ? t : "";
+  document.body.dataset.theme = THEME || autoTheme();
+  const b = $("themeToggle");
+  if (b) b.textContent = `当前：${document.body.dataset.theme === "light" ? "浅色" : "深色"}${THEME ? "" : "（按时间自动）"}，点击切换`;
+}
+function toggleTheme() {
+  applyTheme(document.body.dataset.theme === "light" ? "dark" : "light");
+  saveSettings();
+}
+
+// ---------- 设置面板 ----------
+function setStatusSet(text, cls) { const el = $("setStatus"); el.textContent = text; el.className = cls || ""; }
+
+async function loadConfigPanel() {
+  try {
+    const d = JSON.parse(await window.goGetConfig());
+    $("setToken").value = d.token || "";
+    $("setConcurrency").value = d.concurrency || 2;
+    $("setTimeout").value = d.timeout_sec || 3600;
+    $("setOutDir").value = d.out_dir || "";
+  } catch (e) { setStatusSet("读取配置失败: " + e, "error"); }
+}
+
+function toggleToken() {
+  const el = $("setToken");
+  const show = el.type === "password";
+  el.type = show ? "text" : "password";
+  $("setTokenToggle").textContent = show ? "隐藏" : "显示";
+}
+
+async function saveConfig() {
+  const err = await window.goSaveConfig(JSON.stringify({
+    token: $("setToken").value.trim(),
+    concurrency: +$("setConcurrency").value || 0,
+    timeout_sec: +$("setTimeout").value || 0
+  }));
+  if (err) { setStatusSet("保存失败: " + err, "error"); return; }
+  setStatusSet("已保存：Token / 超时立即生效，并发数重启后生效", "ok");
+}

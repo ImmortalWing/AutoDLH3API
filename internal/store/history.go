@@ -1,0 +1,80 @@
+// 生成历史记录，持久化到配置文件同目录的 history.json
+package store
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+const maxHistory = 200
+
+type HistoryEntry struct {
+	TaskID     string   `json:"task_id"`
+	Platform   string   `json:"platform"`
+	WorkflowID string   `json:"workflow_id"`
+	WfName     string   `json:"wf_name"`
+	Prompt     string   `json:"prompt"`
+	Duration   int      `json:"duration"`
+	Resolution string   `json:"resolution"`
+	Images     int      `json:"images"`
+	Audios     int      `json:"audios"`
+	Cost       float64  `json:"cost"`   // 费用估算（元）
+	Status     string   `json:"status"` // SUCCESS / FAILED
+	Files      []string `json:"files"`
+	CreatedAt  string   `json:"created_at"`
+}
+
+type HistoryStore struct {
+	mu      sync.Mutex
+	path    string
+	Entries []HistoryEntry `json:"entries"`
+}
+
+func LoadHistory(dir string) *HistoryStore {
+	s := &HistoryStore{path: filepath.Join(dir, "history.json")}
+	if b, err := os.ReadFile(s.path); err == nil {
+		_ = json.Unmarshal(b, s)
+	}
+	return s
+}
+
+func (s *HistoryStore) Add(e HistoryEntry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.CreatedAt == "" {
+		e.CreatedAt = time.Now().Format("2006-01-02 15:04:05")
+	}
+	s.Entries = append([]HistoryEntry{e}, s.Entries...)
+	if len(s.Entries) > maxHistory {
+		s.Entries = s.Entries[:maxHistory]
+	}
+	s.saveLocked()
+}
+
+func (s *HistoryStore) Delete(taskID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, e := range s.Entries {
+		if e.TaskID == taskID {
+			s.Entries = append(s.Entries[:i], s.Entries[i+1:]...)
+			s.saveLocked()
+			return true
+		}
+	}
+	return false
+}
+
+func (s *HistoryStore) JSON() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.Marshal(s.Entries)
+	return string(b)
+}
+
+func (s *HistoryStore) saveLocked() {
+	b, _ := json.MarshalIndent(map[string]any{"entries": s.Entries}, "", "  ")
+	_ = os.WriteFile(s.path, b, 0o644)
+}

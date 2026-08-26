@@ -1,0 +1,192 @@
+// Package catalog 工作流目录与参数构建（数据来自 AutoDL 各工作流的 input_rules）
+package catalog
+
+import (
+	"fmt"
+	"strings"
+)
+
+type Workflow struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Kind        string   `json:"kind"` // text | firstlast | multi | multiaudio | lipsync | tts
+	Resolutions []string `json:"resolutions"`
+	DefRes      string   `json:"def_res"`
+	DurMin      int      `json:"dur_min"`
+	DurMax      int      `json:"dur_max"`
+	DurDef      int      `json:"dur_def"`
+	DurLabel    string   `json:"dur_label"`
+	MinImages   int      `json:"min_images"`
+	MaxImages   int      `json:"max_images"`
+	MinAudio    int      `json:"min_audio"`
+	MaxAudio    int      `json:"max_audio"`
+	AcceptImg   []string `json:"accept_img"`
+	AcceptAudio []string `json:"accept_audio"`
+}
+
+var imgTypes = []string{"image/jpeg", "image/png", "image/webp"}
+var audTypes = []string{"audio/mpeg", "audio/wav", "audio/mp4", "audio/flac"}
+
+var autodlWorkflows = []Workflow{
+	{
+		ID: "minimax_h3_lightx2v_no_pic", Name: "H3文生视频", Kind: "text",
+		Resolutions: []string{"480p竖", "768p竖", "480p横", "768p横", "480p(1:1)", "768p(1:1)"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "时长（秒）",
+		AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		ID: "minimax_h3_lightx2v", Name: "H3首尾帧生成视频", Kind: "firstlast",
+		Resolutions: []string{"480p竖", "768p竖", "480p横", "768p横"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "时长（秒）",
+		MinImages: 2, MaxImages: 2, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		ID: "minimax_h3_lightx2v_v5", Name: "H3多图参考生视频", Kind: "multi",
+		Resolutions: []string{"480p竖", "768p竖", "1080p竖", "480p横", "768p横", "1080p横", "480p(1:1)", "768p(1:1)", "1080p(1:1)"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 10, DurDef: 5, DurLabel: "时长（秒）",
+		MinImages: 1, MaxImages: 9, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		ID: "minimax_h3_lightx2v_v5_15s", Name: "H3多图生视频15秒", Kind: "multi",
+		Resolutions: []string{"480p竖", "768p竖", "480p横", "768p横", "480p(1:1)", "768p(1:1)"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "时长（秒）",
+		MinImages: 1, MaxImages: 9, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		ID: "minimax_h3_image_audio_to_video_v2", Name: "H3多图多音频生视频", Kind: "multiaudio",
+		Resolutions: []string{"480p竖", "768p竖", "1080p竖", "480p横", "768p横", "1080p横"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 10, DurDef: 5, DurLabel: "时长（秒）",
+		MaxImages: 9, MaxAudio: 3, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		ID: "minimax_h3_image_audio_to_video_v2_15s", Name: "H3多图多音频生视频15秒", Kind: "multiaudio",
+		Resolutions: []string{"480p竖", "768p竖", "480p横", "768p横"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "时长（秒）",
+		MaxImages: 9, MaxAudio: 3, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		ID: "minimax_h3_image_audio_to_video", Name: "H3图生视频-音频同步(自动对口型)", Kind: "lipsync",
+		Resolutions: []string{"480p竖", "768p竖", "1080p竖", "480p横", "768p横", "1080p横"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "音频截取时长（秒）",
+		MinImages: 1, MaxImages: 1, MinAudio: 1, MaxAudio: 1,
+		AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		ID: "indextts2-v1", Name: "indextts2 语音合成", Kind: "tts",
+		MinAudio: 1, MaxAudio: 1,
+		AcceptImg: imgTypes, AcceptAudio: []string{"audio/mpeg", "audio/wav"},
+	},
+}
+
+// FindWorkflow 按 ID 查找 AutoDL 工作流
+func FindWorkflow(id string) *Workflow {
+	for i := range autodlWorkflows {
+		if autodlWorkflows[i].ID == id {
+			return &autodlWorkflows[i]
+		}
+	}
+	return nil
+}
+
+// SubmitInput 是 GUI 提交上来的统一输入
+type SubmitInput struct {
+	Platform   string   `json:"platform"`
+	WorkflowID string   `json:"workflow_id"`
+	Prompt     string   `json:"prompt"`
+	Duration   int      `json:"duration"`
+	Resolution string   `json:"resolution"`
+	Images     []string `json:"images"` // data URI
+	Audios     []string `json:"audios"` // data URI
+}
+
+// BuildParams 按工作流类型把统一输入映射为 API 请求参数
+func BuildParams(wf *Workflow, in *SubmitInput) (map[string]any, error) {
+	if len(in.Images) < wf.MinImages || len(in.Images) > wf.MaxImages {
+		return nil, fmt.Errorf("%s 需要 %d~%d 张参考图片，当前 %d 张", wf.Name, wf.MinImages, wf.MaxImages, len(in.Images))
+	}
+	if len(in.Audios) < wf.MinAudio || len(in.Audios) > wf.MaxAudio {
+		return nil, fmt.Errorf("%s 需要 %d~%d 段参考音频，当前 %d 段", wf.Name, wf.MinAudio, wf.MaxAudio, len(in.Audios))
+	}
+	if err := checkMIME(in.Images, wf.AcceptImg, "图片"); err != nil {
+		return nil, err
+	}
+	if err := checkMIME(in.Audios, wf.AcceptAudio, "音频"); err != nil {
+		return nil, err
+	}
+
+	p := map[string]any{}
+	switch wf.Kind {
+	case "tts":
+		if in.Prompt == "" {
+			return nil, fmt.Errorf("请输入合成文本")
+		}
+		p["prompt_text"] = in.Prompt
+		p["prompt_simple"] = in.Audios[0]
+		p["emo_control_method"] = "与音色参考音频相同"
+		return p, nil
+
+	case "lipsync":
+		p["ref_image_0"] = in.Images[0]
+		p["ref_audio_0"] = in.Audios[0]
+		p["audio_duration"] = clampDur(wf, in.Duration)
+		p["resolution"] = in.Resolution
+		return p, nil
+	}
+
+	if in.Prompt == "" {
+		return nil, fmt.Errorf("请输入提示词")
+	}
+	p["prompt"] = in.Prompt
+	p["duration"] = clampDur(wf, in.Duration)
+	p["resolution"] = in.Resolution
+
+	switch wf.Kind {
+	case "firstlast":
+		p["first_frame"] = in.Images[0]
+		p["last_frame"] = in.Images[1]
+	case "multi", "multiaudio":
+		for i, img := range in.Images {
+			p[fmt.Sprintf("ref_image_%d", i)] = img
+		}
+		if wf.Kind == "multiaudio" {
+			for i, aud := range in.Audios {
+				p[fmt.Sprintf("ref_audio_%d", i)] = aud
+			}
+		}
+	}
+	return p, nil
+}
+
+func clampDur(wf *Workflow, d int) int {
+	if d < wf.DurMin {
+		return wf.DurDef
+	}
+	if d > wf.DurMax {
+		return wf.DurMax
+	}
+	return d
+}
+
+// checkMIME 校验 data URI 的 MIME 类型是否被工作流接受；http(s) URL 直接放行
+func checkMIME(files []string, accept []string, what string) error {
+	for _, f := range files {
+		if !strings.HasPrefix(f, "data:") {
+			continue
+		}
+		mime := ""
+		if i := strings.Index(f, ";"); i > 5 {
+			mime = f[5:i]
+		}
+		ok := false
+		for _, a := range accept {
+			if a == mime {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return fmt.Errorf("%s类型 %q 不被该工作流支持（支持: %s）", what, mime, strings.Join(accept, ", "))
+		}
+	}
+	return nil
+}

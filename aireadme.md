@@ -1,0 +1,92 @@
+# aireadme — AI Agent 快速上手指南
+
+> 面向 AI 编码助手的项目说明。读完本文件即可开始改代码，无需全量扫描。
+
+## 项目是什么
+
+AutoDL ComfyUI API 的桌面客户端（Windows），用于提交图/文/音频生视频任务。
+两种形态：**GUI**（`cmd/h3api-gui`，WebView2）和 **CLI**（`cmd/h3api-cli`），共用 `client/` 核心包。
+
+- 语言：Go 1.26，唯一第三方依赖 `github.com/webview/webview_go`
+- 前端：`web/ui.html`（HTML+CSS，无框架）+ `web/js/*.js`（按域拆分的原生 JS 模块）+ `web/player.js`（独立视频播放器模块），均经 `//go:embed` 打进 exe
+- 平台：仅 Windows（`internal/win` 直接调 Win32 API）
+
+## 构建与测试
+
+```bash
+go build -ldflags "-H windowsgui" -o h3api-gui.exe ./cmd/h3api-gui   # 构建 GUI（-H windowsgui 去控制台窗口；或直接运行 build-gui.bat）
+go build ./...                     # 编译全部（含 CLI）
+go vet ./...
+go test ./...                      # 单元测试；集成测试需 H3API_IT=1（会产生真实计费任务，慎用）
+```
+
+GUI 运行需要同目录（或 exe 目录）有 `config.json`；找不到时回退到 `internal/app/default_config.json` 内嵌模板（**token 为空，exe 不烘焙真实 token**，首启需在设置页填写）。
+
+## 目录布局
+
+```
+cmd/h3api-gui/   GUI 入口（main.go + rsrc 图标资源 syso，syso 必须与 main 包同目录）
+cmd/h3api-cli/   CLI 入口
+client/          核心包：Config、LoadConfig/ParseConfig、提交/轮询/下载；
+                 provider.go 平台抽象（新平台实现 Provider + RegisterProvider）
+internal/
+  app/           应用组装：App 结构体聚合所有依赖，New(w, cfg, cfgDir)、
+                 Bind(w) 分发三个 bind 文件（bind_config/bind_task/bind_data）、
+                 serveStaticDirs、emit、LoadGUIConfig、embed default_config.json
+  catalog/       工作流目录（Workflow、autodlWorkflows、SubmitInput、BuildParams）+ 平台注册表
+  store/         持久化 Store：history / presets / promptlib / settings + SanitizeFileName
+  task/          任务队列 Queue（不依赖 webview，EmitFunc/flash 回调注入）+ calcCost 费用估算
+  win/           Win32 封装：FileDialog（打开/保存对话框）、FlashWindow（任务栏闪烁）
+web/
+  web.go         embed 前端资源，HTML() 按 jsOrder 顺序替换 ui.html 的 <!--APP_JS--> 占位符
+  ui.html        界面骨架：CSS 主题变量 + 4 个标签页（生成/提示词/历史/设置）
+  player.js      独立视频播放器模块（IIFE，自注入 CSS），只暴露 window.VPlayer.create(src)
+  js/            前端 JS 模块，按 jsOrder 注入：player → util → gen → prompts → history → settings → main
+```
+
+## 架构一图流
+
+```
+web/js (JS)  ──window.goXxx()──▶  internal/app bind_*.go  ──▶  store / task / client / catalog
+           ◀──window.onTasks()──  task.Queue emit 回调（Go→JS 唯一推送通道）
+```
+
+- JS 调 Go：`webview.Bind` 注册的 `goXxx` 函数，**JS 侧一律 `await window.goXxx(...)`**
+- Go 推 JS：只有 `emit(w, "onTasks", tasks)` 一个通道，由 `task.New` 时注入的 EmitFunc 回调发出，队列状态变化时推送完整快照
+- 本地媒体预览：`serveStaticDirs` 在 `127.0.0.1:随机端口` 起静态服务，`/files/` → 输出目录，`/prompts/` → 提示词效果图目录；基址经 `goGetCatalog` 的 `file_base` / `prompts_base` 下发
+- 依赖方向：`cmd → internal/app → {catalog, store, task, win, client, web}`；`internal/task` 不知道 webview 的存在（回调注入解耦）
+
+## 前端 JS 模块（web/js/）
+
+| 文件 | 职责 |
+|---|---|
+| `util.js` | 公共工具：`$`、`esc`、`setStatus`、`promptEl`/autoGrow、`beep`、`makeMediaEl`、`fileName`、瀑布流布局 |
+| `gen.js` | 生成页全部逻辑 + 全局状态变量（CATALOG/PLATFORM/FILE_BASE/PROMPTS_BASE/images/audios）：平台/工作流/参考文件/提交/任务列表/预设 |
+| `prompts.js` | 提示词库页：列表/搜索/新建/编辑/效果图上传/从预设与历史导入 |
+| `history.js` | 历史记录页：瀑布流渲染、播放器挂载 |
+| `settings.js` | 设置页：主题切换（applyTheme/autoTheme）、Token/并发/超时/输出目录保存 |
+| `main.js` | 入口：标签页切换、初始化加载 |
+
+跨模块引用都是运行时函数调用，无顶层依赖，按 jsOrder 顺序注入即可。
+
+## 关键约定（改代码必须遵守）
+
+1. **Store 模式**：持久化一律 `mutex + JSON 文件`（参考 `internal/store/presets.go`）：`LoadXxx(dir)`、`Save/Delete/JSON()`、`saveLocked()`，文件写在配置目录 `cfgDir`。
+2. **Bind 返回值约定**：普通操作返回错误串、空串=成功；带文件对话框的（导入/导出/选图）返回 `""`=用户取消、`"!"` 前缀=错误、其余=成功提示/结果。新增 Bind 按域加到 `bind_config.go` / `bind_task.go` / `bind_data.go`，无需动 `App.Bind`（它只分发）。
+3. **前端无构建步骤**：改 `web/` 下任何文件后重新 `go build` 即生效。JS 调 Bind 前确保名字与 Go 侧完全一致。新 JS 文件要加进 `web/web.go` 的 `jsOrder`。播放器改动只动 `player.js`（各容器尺寸约束选择器 `#preview .vpl`/`.hist-media .vpl`/`#plibImgPreview .vpl` 留在 ui.html）。
+4. **主题**：CSS 颜色一律用 `var(--xxx)` 变量（`:root` 深色 / `body[data-theme="light"]` 浅色，定义在 `ui.html` `<style>` 顶部），不要写死 hex；遮罩/媒体黑底等少数场景除外。JS 内联样式也用 `var()`。`settings.json` 的 `theme` 为 `"dark"/"light"`，空串=按时间自动（8:00-24:00 深色，0:00-8:00 浅色），逻辑在 `web/js/settings.js`。
+5. **数据文件**（都在 cfgDir，即 config.json 所在目录）：`config.json`（含 token，勿提交勿外发，.gitignore 已含）、`history.json`、`presets.json`、`prompts.json`、`settings.json`、`prompts/`（效果图）。
+6. 代码注释用中文，每个 Go 文件顶部有一行职责注释。
+
+## 常用修改菜谱
+
+- **加一个新的 goXxx 绑定**：按域在 `internal/app/bind_*.go` 里 `w.Bind(...)` → 对应 `web/js/*.js` 里 `await window.goXxx()`。
+- **加持久化数据**：仿 `internal/store/promptlib.go` 新建 Store 文件 → `app.New` 里 Load 并存为 App 字段 → 在 bind 文件里使用。
+- **加工作流**：改 `internal/catalog/catalog.go` 的 `autodlWorkflows` 列表（`Workflow` 结构含 kind/dur/resolutions 等约束，前端按 kind 显隐表单）。
+- **加平台**：`client/` 实现 `Provider` + init 注册；`internal/catalog/platforms.go` 加注册表项。
+- **加前端标签页**：`ui.html` 加标签按钮和页容器 → `web/js/` 新建模块 → 加进 `jsOrder` → `main.js` 注册切换。
+
+## 验证方式
+
+无 GUI 自动化测试。改动后：`go build ./... && go vet ./... && go test ./...`，然后构建 exe 人工冒烟。
+仓库里 `h3api-gui.exe~` 是上一版备份，可能被用户开着跑任务——**不要 kill 它**。

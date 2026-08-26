@@ -1,0 +1,19 @@
+{
+  "token": "",
+  "platform": "autodl",
+  "platforms": {
+    "autodl": {
+      "token": ""
+    }
+  },
+  "workflow_id": "minimax_h3_lightx2v",
+  "params": {
+    "duration": 5,
+    "prompt": "",
+    "resolution": "768p竖"
+  },
+  "poll_interval_sec": 2,
+  "timeout_sec": 3600,
+  "out_dir": "output",
+  "concurrency": 2
+}
