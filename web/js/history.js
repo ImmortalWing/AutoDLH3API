@@ -3,12 +3,13 @@
 const HIST_PAGE = 12;  // 每批渲染的卡片数
 let histEntries = [];  // 全量记录
 let histShown = 0;     // 已渲染条数
+let histTotalCost = 0; // 累计消费（元）
 
 async function loadHistory() {
   const grid = $("histGrid");
   try { histEntries = JSON.parse(await window.goGetHistory()) || []; } catch (e) { histEntries = []; }
-  const total = histEntries.reduce((s, e) => s + (e.cost || 0), 0);
-  $("histTotal").textContent = `累计消费 ¥${total.toFixed(2)}`;
+  histTotalCost = histEntries.reduce((s, e) => s + (e.cost || 0), 0);
+  $("histTotal").textContent = `累计消费 ¥${histTotalCost.toFixed(2)}`;
   grid.innerHTML = "";
   grid._cards = [];
   histShown = 0;
@@ -48,7 +49,7 @@ function buildHistCard(e) {
 
   const body = document.createElement("div");
   body.className = "hist-body";
-  const meta = [(typeof e.cost === "number" ? "¥" + e.cost.toFixed(2) : ""), e.resolution, e.duration ? e.duration + "s" : "", e.images ? e.images + "图" : "", e.audios ? e.audios + "音频" : "", e.created_at].filter(Boolean).join(" · ");
+  const meta = [(e.cost > 0 ? "¥" + e.cost.toFixed(2) : ""), e.resolution, e.duration ? e.duration + "s" : "", e.images ? e.images + "图" : "", e.audios ? e.audios + "音频" : "", e.videos ? e.videos + "视频" : "", e.created_at].filter(Boolean).join(" · ");
   body.innerHTML =
     `<div class="wfname">${esc(e.wf_name)}<span style="color:var(--text-faint);font-weight:400">（${esc(e.platform)}）</span></div>` +
     (e.prompt ? `<div class="hprompt" title="${esc(e.prompt)}">${esc(e.prompt)}</div>` : "") +
@@ -77,8 +78,18 @@ function buildHistCard(e) {
   del.className = "hist-del";
   del.textContent = "删除记录";
   del.onclick = async () => {
-    await window.goDeleteHistory(e.task_id);
-    loadHistory();
+    if (!confirm(`确定删除记录「${e.wf_name}」吗？`)) return;
+    // 有生成文件时追问是否连文件一起删；取消 = 仅删记录，output 里的文件保留
+    const delFiles = (e.files || []).some(f => f) &&
+      confirm("是否同时删除对应的生成文件？\n确定 = 记录和文件一起删除\n取消 = 仅删除记录，文件保留");
+    const err = await window.goDeleteHistory(e.task_id, !!delFiles);
+    if (err) { setStatus(err.startsWith("!") ? err.slice(1) : err, "error"); return; }
+    // 就地标记为已删除：不重新加载列表，避免瀑布流重新布局、滚动位置跳动。
+    // histEntries 里保留该条，保证懒加载的下标对齐；下次 loadHistory 时才会真正消失
+    card.classList.add("deleted");
+    card.innerHTML = '<div class="hist-deleted">已删除</div>';
+    histTotalCost -= e.cost || 0;
+    $("histTotal").textContent = `累计消费 ¥${histTotalCost.toFixed(2)}`;
   };
   foot.appendChild(del);
 

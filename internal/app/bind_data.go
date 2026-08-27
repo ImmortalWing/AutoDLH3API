@@ -30,11 +30,31 @@ func (a *App) bindData(w webview.WebView) {
 		return history.JSON()
 	})
 
-	w.Bind("goDeleteHistory", func(taskID string) string {
-		if history.Delete(taskID) {
-			return ""
+	// 删除历史条目；delFiles 为真时同时删除其生成文件。
+	// 仅允许删除位于输出目录内的文件，防止伪造的历史记录删到任意路径。
+	// 先删文件再删记录：文件删除失败时记录保留，用户可重试，避免文件变孤儿
+	w.Bind("goDeleteHistory", func(taskID string, delFiles bool) string {
+		entry, ok := history.Get(taskID)
+		if !ok {
+			return "记录不存在"
 		}
-		return "记录不存在"
+		if delFiles && len(entry.Files) > 0 {
+			base, err := filepath.Abs(a.Cfg.OutDir)
+			if err != nil {
+				return "!" + err.Error()
+			}
+			for _, f := range entry.Files {
+				fp, err := filepath.Abs(f)
+				if err != nil || !strings.HasPrefix(fp, base+string(filepath.Separator)) {
+					continue
+				}
+				if err := os.Remove(fp); err != nil && !os.IsNotExist(err) {
+					return "!删除文件失败: " + fp + ": " + err.Error()
+				}
+			}
+		}
+		history.Delete(taskID)
+		return ""
 	})
 
 	// 预设

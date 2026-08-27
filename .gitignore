@@ -1,5 +1,6 @@
 # 配置与用户数据（含 token，勿提交）
 config.json
+internal/app/config.embedded.json
 history.json
 settings.json
 presets.json

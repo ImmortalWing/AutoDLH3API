@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 )
-
 type PromptEntry struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -34,7 +33,11 @@ func LoadPromptLib(cfgDir string) *PromptLibStore {
 	}
 	_ = os.MkdirAll(s.dir, 0o755)
 	if b, err := os.ReadFile(s.path); err == nil {
-		_ = json.Unmarshal(b, s)
+		if err := json.Unmarshal(b, s); err != nil {
+			// 损坏时保留原文件待人工恢复（改名 .corrupt-*），从空库继续运行
+			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
+			return s
+		}
 	}
 	return s
 }
@@ -111,5 +114,5 @@ func (s *PromptLibStore) JSON() string {
 
 func (s *PromptLibStore) saveLocked() error {
 	b, _ := json.MarshalIndent(map[string]any{"entries": s.Entries}, "", "  ")
-	return os.WriteFile(s.path, b, 0o644)
+	return WriteFileAtomic(s.path, b, 0o644)
 }

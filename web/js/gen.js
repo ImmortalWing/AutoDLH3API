@@ -4,11 +4,13 @@ let CATALOG = [], DEFAULTS = {};
 let PLATFORM = "";
 let FILE_BASE = "";
 let PROMPTS_BASE = "";
+let PRESETS_BASE = "";
 let selectedId = null;
 let images = [];  // {name, dataUrl}
 let audios = [];  // {name, dataUrl}
+let videos = [];  // {name, dataUrl}
 
-const KIND_NAMES = { text: "文生视频", firstlast: "首尾帧", multi: "多图", multiaudio: "多图多音频", lipsync: "对口型", tts: "语音合成" };
+const KIND_NAMES = { text: "文生视频", firstlast: "首尾帧", multi: "多图", multiaudio: "多图多音频", lipsync: "对口型", tts: "语音合成", vidref: "动作迁移" };
 
 const wf = () => CATALOG.find(w => w.id === selectedId);
 
@@ -47,7 +49,8 @@ async function loadPlatform(pid) {
   CATALOG = d.workflows; DEFAULTS = d;
   FILE_BASE = d.file_base || "";
   PROMPTS_BASE = d.prompts_base || "";
-  images = []; audios = [];
+  PRESETS_BASE = d.presets_base || "";
+  images = []; audios = []; videos = [];
   const st = d.settings || {};
   // 工作流：优先恢复上次使用的
   const defWf = st.workflow_id && CATALOG.some(w => w.id === st.workflow_id) ? st.workflow_id
@@ -110,14 +113,17 @@ function renderForm() {
   const w = wf(); if (!w) return;
   const k = w.kind;
 
-  $("promptBox").classList.toggle("hidden", k === "lipsync");
+  $("promptBox").classList.toggle("hidden", k === "lipsync" || k === "vidref");
   $("promptLabel").textContent = k === "tts" ? "合成文本" : "提示词";
 
-  $("durBox").classList.toggle("hidden", k === "tts");
-  $("resBox").classList.toggle("hidden", k === "tts");
+  const noDurRes = k === "tts" || k === "vidref";
+  $("durBox").classList.toggle("hidden", noDurRes);
+  $("resBox").classList.toggle("hidden", noDurRes);
+  $("seedBox").classList.toggle("hidden", k !== "vidref");
+  $("vidBox").classList.toggle("hidden", k !== "vidref");
   $("durLabel").textContent = w.dur_label || "时长（秒）";
 
-  if (k !== "tts") {
+  if (!noDurRes) {
     const dur = $("duration");
     dur.min = w.dur_min; dur.max = w.dur_max;
     if (+dur.value < w.dur_min || +dur.value > w.dur_max) dur.value = w.dur_def;
@@ -139,32 +145,38 @@ function renderFormCounts(w) {
     (w.max_images === 0 ? "，当前工作流不使用" : w.min_images ? `，至少${w.min_images}张` : "");
   $("audLabel").textContent = `参考音频（${audios.length}/3）` +
     (w.max_audio === 0 ? "，当前工作流不使用" : w.min_audio ? `，至少${w.min_audio}段` : "");
+  $("vidLabel").textContent = `参考视频（${videos.length}/1）` +
+    (w.min_video ? `，至少${w.min_video}个` : "");
 }
 
 // ---------- 文件 ----------
 const ACCEPT_IMG = ["image/jpeg", "image/png", "image/webp"];
 const ACCEPT_AUD = ["audio/mpeg", "audio/wav", "audio/mp4", "audio/flac"];
-const MAX_IMG = 9, MAX_AUD = 3;
+const ACCEPT_VID = ["video/mp4", "video/webm"];
+const MAX_IMG = 9, MAX_AUD = 3, MAX_VID = 1;
 
-function pick(kind) { $(kind === "img" ? "fileImg" : "fileAud").click(); }
+function pick(kind) { $(kind === "img" ? "fileImg" : kind === "vid" ? "fileVid" : "fileAud").click(); }
 
 $("fileImg").addEventListener("change", e => addFiles(e.target, "img"));
 $("fileAud").addEventListener("change", e => addFiles(e.target, "aud"));
+$("fileVid").addEventListener("change", e => addFiles(e.target, "vid"));
 
 function addFiles(input, kind) {
-  const list = kind === "img" ? images : audios;
-  const max = kind === "img" ? MAX_IMG : MAX_AUD;
-  const accept = kind === "img" ? ACCEPT_IMG : ACCEPT_AUD;
+  const list = kind === "img" ? images : kind === "vid" ? videos : audios;
+  const max = kind === "img" ? MAX_IMG : kind === "vid" ? MAX_VID : MAX_AUD;
+  const accept = kind === "img" ? ACCEPT_IMG : kind === "vid" ? ACCEPT_VID : ACCEPT_AUD;
   for (const f of input.files) {
     if (list.length >= max) { setStatus(`最多 ${max} 个文件`, "error"); break; }
     let mime = f.type;
-    if (mime === "video/mp4") mime = "audio/mp4"; // MP4 视频按音频处理
+    if (kind === "aud" && mime === "video/mp4") mime = "audio/mp4"; // MP4 视频按音频处理
     if (!accept.includes(mime)) { setStatus(`不支持的类型: ${f.name}（${f.type || "未知"}）`, "error"); continue; }
     const r = new FileReader();
     r.onload = ev => {
       let url = ev.target.result;
       if (mime !== f.type) url = url.replace(/^data:[^;]+/, "data:" + mime);
-      list.push({ name: f.name, dataUrl: url });
+      const entry = { name: f.name, dataUrl: url };
+      list.push(entry);
+      if (kind === "vid") measureVidDur(entry);
       renderFiles();
     };
     r.readAsDataURL(f);
@@ -172,23 +184,34 @@ function addFiles(input, kind) {
   input.value = "";
 }
 
-// 拖放区：自动识别图片 / 音频
+// 读取参考视频时长（秒），动作迁移按生成视频秒数计费，时长 ≈ 参考视频时长
+function measureVidDur(entry) {
+  const v = document.createElement("video");
+  v.preload = "metadata";
+  v.onloadedmetadata = () => { entry.dur = Math.round(v.duration); renderFiles(); };
+  v.src = entry.dataUrl;
+}
+
+// 拖放区：自动识别图片 / 音频 / 视频（vidref 工作流下 MP4/WebM 归入参考视频，否则 MP4 仍按音频）
 const dz = $("dropZone");
 ["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("over"); }));
 ["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("over"); }));
 dz.addEventListener("drop", e => {
-  const imgFiles = [], audFiles = [];
+  const imgFiles = [], audFiles = [], vidFiles = [];
+  const isVidRef = wf() && wf().kind === "vidref";
   for (const f of e.dataTransfer.files) {
     if (ACCEPT_IMG.includes(f.type)) imgFiles.push(f);
+    else if (isVidRef && ACCEPT_VID.includes(f.type)) vidFiles.push(f);
     else if (ACCEPT_AUD.includes(f.type) || f.type === "video/mp4") audFiles.push(f);
     else setStatus(`无法识别: ${f.name}（${f.type || "未知类型"}）`, "error");
   }
   if (imgFiles.length) addFiles({ files: imgFiles, value: "" }, "img");
   if (audFiles.length) addFiles({ files: audFiles, value: "" }, "aud");
+  if (vidFiles.length) addFiles({ files: vidFiles, value: "" }, "vid");
 });
 
 function delFile(kind, i) {
-  (kind === "img" ? images : audios).splice(i, 1);
+  (kind === "img" ? images : kind === "vid" ? videos : audios).splice(i, 1);
   renderFiles();
 }
 
@@ -200,15 +223,40 @@ function renderFiles() {
     d.className = "thumb";
     let tag = "";
     if (w && w.kind === "firstlast") tag = i === 0 ? "首帧" : "尾帧";
-    d.innerHTML = `<img src="${f.dataUrl}">${tag ? `<div class="tag">${tag}</div>` : ""}<div class="del" onclick="delFile('img',${i})">×</div>`;
+    d.innerHTML = `<img src="${esc(f.dataUrl)}">${tag ? `<div class="tag">${tag}</div>` : ""}<div class="del" onclick="delFile('img',${i})">×</div>`;
+    d.querySelector("img").onclick = () => openPreview(f.dataUrl, false);
     il.appendChild(d);
   });
   const al = $("audList"); al.innerHTML = "";
   audios.forEach((f, i) => {
     const d = document.createElement("div");
     d.className = "chip";
-    d.innerHTML = `<span>🎵 ${f.name}</span><div class="del" onclick="delFile('aud',${i})">×</div>`;
+    d.innerHTML = `<span>🎵 ${esc(f.name)}</span><div class="del" onclick="delFile('aud',${i})">×</div>`;
     al.appendChild(d);
+  });
+  const vl = $("vidList"); vl.innerHTML = "";
+  videos.forEach((f, i) => {
+    const d = document.createElement("div");
+    d.className = "vprev";
+    d.appendChild(window.VPlayer.create(f.dataUrl));
+    const cap = document.createElement("div");
+    cap.className = "cap";
+    cap.title = f.name;
+    cap.textContent = f.name + (f.dur ? `（${f.dur}s）` : "");
+    d.appendChild(cap);
+    const del = document.createElement("div");
+    del.className = "del";
+    del.textContent = "×";
+    del.onclick = () => delFile("vid", i);
+    d.appendChild(del);
+    // 视频画面点击是播放/暂停，放大预览用左上角的 ⛶ 按钮
+    const zoom = document.createElement("div");
+    zoom.className = "zoom";
+    zoom.textContent = "⛶";
+    zoom.title = "放大预览";
+    zoom.onclick = () => openPreview(f.dataUrl, true);
+    d.appendChild(zoom);
+    vl.appendChild(d);
   });
   if (w) renderFormCounts(w);
 }
@@ -226,8 +274,8 @@ function matchNow() {
   else id = dur > 10 ? "minimax_h3_lightx2v_v5_15s" : "minimax_h3_lightx2v_v5";
   const target = CATALOG.find(x => x.id === id);
   if (!target) return;
-  if (w && w.kind === "tts") {
-    $("autoInfo").textContent = "语音合成为手动选择，不参与自动匹配";
+  if (w && (w.kind === "tts" || w.kind === "vidref")) {
+    $("autoInfo").textContent = "语音合成 / 动作迁移为手动选择，不参与自动匹配";
     return;
   }
   if (id !== selectedId) {
@@ -243,16 +291,24 @@ function matchNow() {
 async function submit() {
   const w = wf(); if (!w) { setStatus("请选择工作流", "error"); return; }
   saveSettings();
+  const seedStr = $("seed").value.trim();
+  let seed = null;
+  if (w.kind === "vidref" && seedStr !== "") {
+    seed = Number(seedStr);
+    if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); return; }
+  }
   const payload = {
     platform: PLATFORM,
     workflow_id: w.id,
     prompt: $("prompt").value.trim(),
-    duration: +$("duration").value || w.dur_def,
+    duration: w.kind === "vidref" ? Math.round((videos[0] && videos[0].dur) || 0) : (+$("duration").value || w.dur_def),
     resolution: $("resolution").value,
     images: images.map(f => f.dataUrl),
-    audios: audios.map(f => f.dataUrl)
+    audios: audios.map(f => f.dataUrl),
+    videos: videos.map(f => f.dataUrl),
+    seed
   };
-  if (!payload.prompt && w.kind !== "lipsync" && !confirm("提示词为空，仍要提交吗？")) return;
+  if (!payload.prompt && w.kind !== "lipsync" && w.kind !== "vidref" && !confirm("提示词为空，仍要提交吗？")) return;
   btn.disabled = true;
   setStatus("提交中...");
   try {
@@ -278,6 +334,9 @@ let terminalSeen = new Set();
 window.onTasks = tasks => {
   tasks = tasks || [];
   renderTasks(tasks);
+  const ids = new Set(tasks.map(t => t.id));
+  for (const id of knownTaskIds) if (!ids.has(id)) knownTaskIds.delete(id);
+  for (const id of terminalSeen) if (!ids.has(id)) terminalSeen.delete(id);
   for (const t of tasks) {
     if (!knownTaskIds.has(t.id)) {
       knownTaskIds.add(t.id);
@@ -305,7 +364,7 @@ function renderTasks(tasks) {
       `<div class="trow"><span class="tseq">#${esc(t.id.replace(/^q/, ""))}</span><span class="tname">${esc(t.wf_name)}</span>` +
       `<span class="tbadge" style="color:${color};border-color:${color}">${label}</span>` +
       (t.elapsed ? `<span class="telapsed">${t.elapsed}s</span>` : "") +
-      (typeof t.cost === "number" ? `<span class="tcost">预估 ¥${t.cost.toFixed(2)}</span>` : "") +
+      (t.cost > 0 ? `<span class="tcost">预估 ¥${t.cost.toFixed(2)}</span>` : "") +
       (t.status === "RUNNING" && t.remote_status ? `<span class="telapsed">${esc(t.remote_status)}</span>` : "") +
       (t.status === "FAILED" || t.status === "CANCELED" ? `<button class="tcancel tretry">重试</button>` : "") +
       `<button class="tcancel">删除</button>` +
@@ -385,7 +444,7 @@ function renderPresets() {
     d.className = "preset-item";
     d.innerHTML =
       `<div style="min-width:0"><div class="pname">${esc(p.name)}</div>` +
-      `<div class="pmeta">${(p.images || []).length}图 ${(p.audios || []).length}音频 · ${esc(p.created_at || "")}</div></div>` +
+      `<div class="pmeta">${(p.images || []).length}图 ${(p.audios || []).length}音频 ${(p.videos || []).length}视频 · ${esc(p.created_at || "")}</div></div>` +
       `<div style="display:flex;align-items:center;gap:8px;flex-shrink:0">` +
       `<span class="psave" title="用当前参数覆盖此预设">更新预设</span>` +
       `<span class="pdel" title="删除预设">×</span></div>`;
@@ -415,7 +474,8 @@ function buildPresetPayload(name) {
     duration: +$("duration").value || w.dur_def,
     resolution: $("resolution").value,
     images: images.map(f => ({ name: f.name, data_url: f.dataUrl })),
-    audios: audios.map(f => ({ name: f.name, data_url: f.dataUrl }))
+    audios: audios.map(f => ({ name: f.name, data_url: f.dataUrl })),
+    videos: videos.map(f => ({ name: f.name, data_url: f.dataUrl }))
   };
 }
 
@@ -458,6 +518,36 @@ async function importPresets() {
   loadPresets();
 }
 
+// 预设的参考文件：新格式存的是 presets/ 目录内的文件名（f.file），
+// 经本地静态服务取回并转回 data_url 以复用提交链路；兼容旧格式残留的 data_url
+async function urlToDataURL(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const blob = await r.blob();
+  return await new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result);
+    fr.onerror = () => rej(fr.error || new Error("读取失败"));
+    fr.readAsDataURL(blob);
+  });
+}
+
+async function presetToFormList(list) {
+  const out = [];
+  for (const f of list || []) {
+    try {
+      let url;
+      if (f.file && PRESETS_BASE) url = await urlToDataURL(PRESETS_BASE + encodeURIComponent(f.file));
+      else url = f.data_url;
+      if (f.mime && url.startsWith("data:")) url = url.replace(/^data:[^;]+/, "data:" + f.mime);
+      out.push({ name: f.name, dataUrl: url });
+    } catch (e) {
+      setStatus(`参考文件加载失败，已跳过: ${f.name}`, "error");
+    }
+  }
+  return out;
+}
+
 async function applyPreset(p) {
   if (p.platform && p.platform !== PLATFORM) {
     $("platform").value = p.platform;
@@ -474,8 +564,9 @@ async function applyPreset(p) {
   if (p.resolution && [...$("resolution").options].some(o => o.value === p.resolution)) {
     $("resolution").value = p.resolution;
   }
-  images = (p.images || []).map(f => ({ name: f.name, dataUrl: f.data_url }));
-  audios = (p.audios || []).map(f => ({ name: f.name, dataUrl: f.data_url }));
+  images = await presetToFormList(p.images);
+  audios = await presetToFormList(p.audios);
+  videos = await presetToFormList(p.videos);
   $("presetName").value = p.name || "";
   renderFiles();
   saveSettings();

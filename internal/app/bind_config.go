@@ -4,13 +4,14 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
+	"strings"
 
 	webview "github.com/webview/webview_go"
 
 	"h3api/client"
 	"h3api/internal/catalog"
+	"h3api/internal/store"
 )
 
 func (a *App) bindConfig(w webview.WebView) {
@@ -36,6 +37,7 @@ func (a *App) bindConfig(w webview.WebView) {
 			"params":       cfg.Params,
 			"file_base":    a.FileBase,
 			"prompts_base": a.PromptsBase,
+			"presets_base": a.PresetsBase,
 			"out_dir":      cfg.OutDir,
 			"has_token":    cfg.TokenFor(platformID) != "",
 			"settings":     a.Settings.Get(),
@@ -55,7 +57,7 @@ func (a *App) bindConfig(w webview.WebView) {
 	})
 
 	// 设置面板：保存配置。Token / 超时对新任务立即生效（run 每次从 cfg 读）；
-	// 并发数只写文件，不重建信号量（重启生效）。未知额外字段丢失可接受
+	// 并发数同步到任务队列立即生效（SetConcurrency）。未知额外字段丢失可接受
 	w.Bind("goSaveConfig", func(cfgJSON string) string {
 		var in struct {
 			Token       string `json:"token"`
@@ -76,15 +78,26 @@ func (a *App) bindConfig(w webview.WebView) {
 		}
 		if in.Concurrency > 0 {
 			cfg.Concurrency = in.Concurrency
+			a.Queue.SetConcurrency(in.Concurrency)
 		}
 		if in.TimeoutSec > 0 {
 			cfg.TimeoutSec = in.TimeoutSec
+		}
+		// 保存前把位于数据目录下的 out_dir 归一化为相对路径，
+		// 避免把运行机绝对路径写死进配置文件（发布形态换机器后仍可用）
+		if rel, err := filepath.Rel(a.CfgDir, cfg.OutDir); err == nil && !strings.HasPrefix(rel, "..") {
+			cfg.OutDir = rel
 		}
 		b, err := json.MarshalIndent(cfg, "", "  ")
 		if err != nil {
 			return err.Error()
 		}
-		if err := os.WriteFile(filepath.Join(a.CfgDir, "config.json"), b, 0o644); err != nil {
+		// 写回配置源文件（发布形态为 exe旁\config\config.json）；源未知时落盘 CfgDir
+		savePath := filepath.Join(a.CfgDir, "config.json")
+		if a.ConfigPath != "" {
+			savePath = a.ConfigPath
+		}
+		if err := store.WriteFileAtomic(savePath, b, 0o644); err != nil {
 			return err.Error()
 		}
 		return ""

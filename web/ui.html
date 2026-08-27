@@ -131,7 +131,7 @@
     position: absolute; left: 0; bottom: 0; right: 0; font-size: 10.5px; text-align: center;
     background: rgba(0,0,0,.55); border-radius: 0 0 6px 6px; color: #cfdcff;
   }
-  .thumb .del, .chip .del {
+  .thumb .del, .chip .del, .vprev .del {
     position: absolute; top: -6px; right: -6px; width: 18px; height: 18px;
     background: var(--err); color: #111; border-radius: 50%; font-size: 12px;
     line-height: 18px; text-align: center; cursor: pointer; font-weight: 700;
@@ -142,6 +142,25 @@
     padding: 6px 10px; font-size: 12px; max-width: 220px;
   }
   .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 参考视频预览（动作迁移上传区） */
+  .vprev { position: relative; width: 240px; }
+  .vprev .vpl { width: 100%; }
+  .vprev .vpl video { width: 100%; }
+  .vprev .cap {
+    font-size: 11px; color: var(--text-faint); margin-top: 3px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .vprev .zoom {
+    position: absolute; top: -6px; left: -6px; width: 18px; height: 18px; z-index: 2;
+    background: var(--accent); color: var(--on-accent); border-radius: 50%;
+    font-size: 11px; line-height: 18px; text-align: center; cursor: pointer; font-weight: 700;
+  }
+  .thumb img { cursor: zoom-in; }
+  /* 放大预览遮罩（参考图 / 参考视频） */
+  #previewBox { line-height: 0; }
+  #previewBox img { max-width: 92vw; max-height: 90vh; border-radius: 6px; }
+  #previewBox .vpl { max-width: 92vw; }
+  #previewBox .vpl video { max-width: 92vw; max-height: 86vh; }
 
   button.go {
     background: var(--accent); color: var(--on-accent); border: none; border-radius: 6px;
@@ -243,6 +262,8 @@
   }
   .hist-del:hover { color: var(--err); }
   .hist-empty { color: var(--text-faint); font-size: 13px; padding: 30px; text-align: center; width: 100%; }
+  .hist-card.deleted { opacity: .55; }
+  .hist-deleted { color: var(--text-faint); font-size: 12px; text-align: center; padding: 26px 8px; }
 
   /* 回到顶部 */
   #toTop {
@@ -330,7 +351,12 @@
       </div>
     </div>
 
-    <div id="dropZone">拖放文件到此处 — 自动识别图片 / 音频（MP4 视频将作为音频）</div>
+    <div id="seedBox" class="hidden">
+      <label for="seed">Seed（选填，整数，留空则随机）</label>
+      <input id="seed" type="number" step="1" placeholder="留空则随机">
+    </div>
+
+    <div id="dropZone">拖放文件到此处 — 自动识别图片 / 音频（MP4 视频将作为音频；动作迁移工作流下作为参考视频）</div>
 
     <div id="imgBox">
       <div class="file-head">
@@ -346,6 +372,14 @@
         <button class="add-btn" onclick="pick('aud')">+ 添加音频</button>
       </div>
       <div class="thumbs" id="audList"></div>
+    </div>
+
+    <div id="vidBox" class="hidden">
+      <div class="file-head">
+        <label id="vidLabel">参考视频</label>
+        <button class="add-btn" onclick="pick('vid')">+ 添加视频</button>
+      </div>
+      <div class="thumbs" id="vidList"></div>
     </div>
 
     <div id="queueBox" class="hidden">
@@ -436,6 +470,12 @@
 
   <input type="file" id="fileImg" class="hidden" multiple accept="image/jpeg,image/png,image/webp">
   <input type="file" id="fileAud" class="hidden" multiple accept="audio/mpeg,audio/wav,audio/mp4,audio/flac">
+  <input type="file" id="fileVid" class="hidden" accept="video/mp4,video/webm">
+
+  <!-- ========== 参考图/视频放大预览 ========== -->
+  <div id="previewMask" class="modal-mask hidden" style="background:rgba(0,0,0,.85);z-index:60">
+    <div id="previewBox"></div>
+  </div>
 
   <!-- ========== 提示词编辑弹层 ========== -->
   <div id="plibEditorMask" class="modal-mask hidden">

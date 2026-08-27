@@ -1,7 +1,12 @@
-// 预设：保存完整输入参数与参考文件，点击即可恢复
+// 预设：保存完整输入参数与参考文件，点击即可恢复。
+// 参考图片/音频/视频以文件形式存放在 presets/ 目录（内容 SHA-256 命名，相同内容自动去重），
+// JSON 中只保留文件名；旧格式遗留的 data_url 在加载时一次性迁移为文件。
+// 导出时反向还原为 data_url，保证导出文件跨机器可用
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,7 +20,9 @@ const maxPresets = 50
 
 type PresetFile struct {
 	Name    string `json:"name"`
-	DataURL string `json:"data_url"`
+	File    string `json:"file,omitempty"`     // presets/ 目录内的资产文件名（内容哈希命名）
+	Mime    string `json:"mime,omitempty"`     // 原始 MIME（从 File 还原 data_url 时用）
+	DataURL string `json:"data_url,omitempty"` // 仅导入/导出/迁移瞬间存在；落盘前转成 File
 }
 
 type Preset struct {
@@ -27,21 +34,176 @@ type Preset struct {
 	Resolution string       `json:"resolution"`
 	Images     []PresetFile `json:"images"`
 	Audios     []PresetFile `json:"audios"`
+	Videos     []PresetFile `json:"videos"`
 	CreatedAt  string       `json:"created_at"`
 }
 
 type PresetStore struct {
 	mu      sync.Mutex
 	path    string
+	dir     string // 参考文件资产目录 cfgDir/presets
 	Presets []Preset `json:"presets"`
 }
 
-func LoadPresets(dir string) *PresetStore {
-	s := &PresetStore{path: filepath.Join(dir, "presets.json")}
+func LoadPresets(cfgDir string) *PresetStore {
+	s := &PresetStore{
+		path: filepath.Join(cfgDir, "presets.json"),
+		dir:  filepath.Join(cfgDir, "presets"),
+	}
+	_ = os.MkdirAll(s.dir, 0o755)
 	if b, err := os.ReadFile(s.path); err == nil {
-		_ = json.Unmarshal(b, s)
+		if err := json.Unmarshal(b, s); err != nil {
+			// 损坏时保留原文件待人工恢复（改名 .corrupt-*），从空库继续运行
+			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
+			return s
+		}
+		s.migrateLegacy()
 	}
 	return s
+}
+
+// Dir 返回参考文件资产目录（供本地静态服务挂载）
+func (s *PresetStore) Dir() string { return s.dir }
+
+// ---------- data_url 与资产文件的互转 ----------
+
+var mimeToExt = map[string]string{
+	"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif",
+	"audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/flac": ".flac",
+	"audio/mp4": ".mp4", "video/mp4": ".mp4",
+	"video/webm": ".webm",
+}
+
+func extToMime(ext string) string {
+	for m, e := range mimeToExt {
+		if e == ext {
+			return m
+		}
+	}
+	return ""
+}
+
+func decodeDataURL(dataURL string) (mime string, b []byte, err error) {
+	if !strings.HasPrefix(dataURL, "data:") {
+		return "", nil, fmt.Errorf("不是 data_url")
+	}
+	rest := dataURL[len("data:"):]
+	semi := strings.Index(rest, ";")
+	comma := strings.Index(rest, ",")
+	if semi < 0 || comma < semi {
+		return "", nil, fmt.Errorf("data_url 格式错误")
+	}
+	b, err = base64.StdEncoding.DecodeString(rest[comma+1:])
+	if err != nil {
+		return "", nil, fmt.Errorf("base64 解码失败: %v", err)
+	}
+	return rest[:semi], b, nil
+}
+
+// storeDataURL 把 data_url 解码写入资产目录。文件名取内容 SHA-256 前 10 字节的十六进制，
+// 相同内容（无论出现在哪个预设、哪种字段）只落盘一份
+func (s *PresetStore) storeDataURL(dataURL string) (file, mime string, err error) {
+	mime, b, err := decodeDataURL(dataURL)
+	if err != nil {
+		return "", "", err
+	}
+	ext := mimeToExt[mime]
+	if ext == "" {
+		ext = ".bin"
+	}
+	sum := sha256.Sum256(b)
+	file = fmt.Sprintf("%x%s", sum[:10], ext)
+	fp := filepath.Join(s.dir, file)
+	if _, err := os.Stat(fp); err == nil {
+		return file, mime, nil // 内容相同的文件已存在，直接复用
+	}
+	return file, mime, os.WriteFile(fp, b, 0o644)
+}
+
+// persistFiles 就地把一组条目中仍带 data_url 的转为文件引用。
+// 单个转换失败时保留其 data_url 不动（下次保存再试），不影响其它条目
+func (s *PresetStore) persistFiles(files []PresetFile) {
+	for j := range files {
+		pf := &files[j]
+		if pf.DataURL == "" {
+			continue
+		}
+		if file, mime, err := s.storeDataURL(pf.DataURL); err == nil {
+			pf.File = file
+			pf.Mime = mime
+			pf.DataURL = ""
+		}
+	}
+}
+
+// migrateLegacy 加载后的一次性迁移：把旧版本内联在 JSON 里的 data_url 全部转为文件并写盘
+func (s *PresetStore) migrateLegacy() {
+	for i := range s.Presets {
+		s.persistFiles(s.Presets[i].Images)
+		s.persistFiles(s.Presets[i].Audios)
+		s.persistFiles(s.Presets[i].Videos)
+	}
+	_ = s.saveLocked()
+}
+
+// cleanupOrphansLocked 删除未被任何现存预设引用的资产文件
+// （按名覆盖、删除、超 maxPresets 截断之后可能留下孤儿）
+func (s *PresetStore) cleanupOrphansLocked() {
+	used := map[string]bool{}
+	var scan func(files []PresetFile)
+	scan = func(files []PresetFile) {
+		for _, f := range files {
+			if f.File != "" {
+				used[f.File] = true
+			}
+		}
+	}
+	for _, p := range s.Presets {
+		scan(p.Images)
+		scan(p.Audios)
+		scan(p.Videos)
+	}
+	ents, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if !e.IsDir() && !used[e.Name()] {
+			_ = os.Remove(filepath.Join(s.dir, e.Name()))
+		}
+	}
+}
+
+// hydrated 返回列表拷贝并把 File 还原成 data_url（供导出为可移植的外部格式）
+func (s *PresetStore) hydrated(list []Preset) []Preset {
+	out := make([]Preset, len(list))
+	copy(out, list)
+	restore := func(files []PresetFile) {
+		for i := range files {
+			f := &files[i]
+			if f.File == "" || f.DataURL != "" {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(s.dir, f.File))
+			if err != nil {
+				continue
+			}
+			mime := f.Mime
+			if mime == "" {
+				mime = extToMime(filepath.Ext(f.File))
+			}
+			if mime == "" {
+				mime = "application/octet-stream"
+			}
+			f.DataURL = fmt.Sprintf("data:%s;base64,%s", mime, base64.StdEncoding.EncodeToString(b))
+		}
+	}
+	for i := range out {
+		restore(out[i].Images)
+		restore(out[i].Audios)
+		restore(out[i].Videos)
+	}
+	return out
 }
 
 // Save 新增或按名覆盖预设；新保存的预设排到列表最前
@@ -55,20 +217,27 @@ func (s *PresetStore) Save(presetJSON string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.persistFiles(p.Images)
+	s.persistFiles(p.Audios)
+	s.persistFiles(p.Videos)
 	if p.CreatedAt == "" {
 		p.CreatedAt = time.Now().Format("2006-01-02 15:04:05")
 	}
+	replaced := false
 	for i, e := range s.Presets {
 		if e.Name == p.Name {
-			s.Presets = append(s.Presets[:i], s.Presets[i+1:]...)
-			s.Presets = append([]Preset{p}, s.Presets...)
-			return s.saveLocked()
+			s.Presets[i] = p
+			replaced = true
+			break
 		}
 	}
-	s.Presets = append([]Preset{p}, s.Presets...)
-	if len(s.Presets) > maxPresets {
-		s.Presets = s.Presets[:maxPresets]
+	if !replaced {
+		s.Presets = append([]Preset{p}, s.Presets...)
+		if len(s.Presets) > maxPresets {
+			s.Presets = s.Presets[:maxPresets]
+		}
 	}
+	s.cleanupOrphansLocked()
 	return s.saveLocked()
 }
 
@@ -78,6 +247,7 @@ func (s *PresetStore) Delete(name string) bool {
 	for i, e := range s.Presets {
 		if e.Name == name {
 			s.Presets = append(s.Presets[:i], s.Presets[i+1:]...)
+			s.cleanupOrphansLocked()
 			_ = s.saveLocked()
 			return true
 		}
@@ -85,7 +255,7 @@ func (s *PresetStore) Delete(name string) bool {
 	return false
 }
 
-// List 返回当前预设列表的拷贝（供提示词库导入用）
+// List 返回当前预设列表的拷贝（供提示词库导入用，只用得到 Prompt 字段）
 func (s *PresetStore) List() []Preset {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -101,21 +271,21 @@ func (s *PresetStore) JSON() string {
 	return string(b)
 }
 
-// Export 返回与 presets.json 相同的 {"presets":[...]} 格式 JSON 字节，用于导出到文件
+// Export 返回与旧版 presets.json 相同的 {"presets":[...]} + data_url 格式，用于导出到文件
 func (s *PresetStore) Export() []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, _ := json.MarshalIndent(map[string]any{"presets": s.Presets}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{"presets": s.hydrated(s.Presets)}, "", "  ")
 	return b
 }
 
-// ExportOne 导出单个预设（同样的 {"presets":[...]} 包装格式，可直接再导入）；不存在返回 false
+// ExportOne 导出单个预设（同样的包装格式，可直接再导入）；不存在返回 false
 func (s *PresetStore) ExportOne(name string) ([]byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, p := range s.Presets {
 		if p.Name == name {
-			b, _ := json.MarshalIndent(map[string]any{"presets": []Preset{p}}, "", "  ")
+			b, _ := json.MarshalIndent(map[string]any{"presets": s.hydrated([]Preset{p})}, "", "  ")
 			return b, true
 		}
 	}
@@ -123,8 +293,8 @@ func (s *PresetStore) ExportOne(name string) ([]byte, bool) {
 }
 
 // Import 解析预设文件并合并进现有预设，兼容 {"presets":[...]} 与纯数组两种格式；
-// 逐条校验 name 非空，按名覆盖合并，总数超 maxPresets 时截断（保留最新的），写盘。
-// 返回导入条数与合并后总条数。
+// data_url 条目转为文件存储。逐条校验 name 非空，按名覆盖合并，
+// 总数超 maxPresets 时截断（保留最新的）。返回导入条数与合并后总条数
 func (s *PresetStore) Import(b []byte) (int, int, error) {
 	var list []Preset
 	var wrapper struct {
@@ -146,6 +316,9 @@ func (s *PresetStore) Import(b []byte) (int, int, error) {
 	// 逆序逐条前插，使文件内的排列顺序保留在列表顶部
 	for i := len(list) - 1; i >= 0; i-- {
 		p := list[i]
+		s.persistFiles(p.Images)
+		s.persistFiles(p.Audios)
+		s.persistFiles(p.Videos)
 		if p.CreatedAt == "" {
 			p.CreatedAt = now
 		}
@@ -164,6 +337,7 @@ func (s *PresetStore) Import(b []byte) (int, int, error) {
 	if len(s.Presets) > maxPresets {
 		s.Presets = s.Presets[:maxPresets]
 	}
+	s.cleanupOrphansLocked()
 	if err := s.saveLocked(); err != nil {
 		return 0, 0, err
 	}
@@ -175,5 +349,5 @@ func (s *PresetStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, b, 0o644)
+	return WriteFileAtomic(s.path, b, 0o644)
 }

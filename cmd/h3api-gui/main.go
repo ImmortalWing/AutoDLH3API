@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	cfg, cfgDir, cfgErr := app.LoadGUIConfig()
+	cfg, cfgDir, cfgPath, cfgErr := app.LoadGUIConfig()
 
 	w := webview.New(false)
 	defer w.Destroy()
@@ -24,7 +24,9 @@ func main() {
 			return fmt.Sprintf(`{"error":%s}`, jsString(cfgErr.Error()))
 		})
 	} else {
-		app.New(w, cfg, cfgDir).Bind(w)
+		a := app.New(w, cfg, cfgDir)
+		a.SetConfigPath(cfgPath)
+		a.Bind(w)
 	}
 
 	w.SetHtml(web.HTML())

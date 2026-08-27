@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 type UISettings struct {
@@ -26,7 +27,11 @@ type SettingsStore struct {
 func LoadSettings(dir string) *SettingsStore {
 	s := &SettingsStore{path: filepath.Join(dir, "settings.json")}
 	if b, err := os.ReadFile(s.path); err == nil {
-		_ = json.Unmarshal(b, &s.S)
+		if err := json.Unmarshal(b, &s.S); err != nil {
+			// 损坏时保留原文件待人工恢复（改名 .corrupt-*），回到默认设置
+			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
+			return s
+		}
 	}
 	return s
 }
@@ -41,7 +46,7 @@ func (s *SettingsStore) Update(settingsJSON string) error {
 	defer s.mu.Unlock()
 	s.S = st
 	b, _ := json.MarshalIndent(st, "", "  ")
-	return os.WriteFile(s.path, b, 0o644)
+	return WriteFileAtomic(s.path, b, 0o644)
 }
 
 func (s *SettingsStore) Get() UISettings {

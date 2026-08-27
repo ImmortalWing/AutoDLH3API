@@ -174,12 +174,22 @@ func extractURLs(raw []json.RawMessage) ([]string, error) {
 	return urls, nil
 }
 
-// Download 下载结果文件，瞬时网络错误（如 DNS 失败）最多重试 3 次。
+// statusErr 是带 HTTP 状态码的错误，用于判断是否值得重试
+type statusErr struct{ code int }
+
+func (e *statusErr) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
+
+// Download 下载结果文件，瞬时网络错误（如 DNS 失败）最多重试 3 次；
+// 永久性 4xx 错误（404/403 等，除 408/429）不重试。
 // name 仅用于命名输出文件（GUI 传日期时间，CLI 传任务 ID）
 func Download(client *http.Client, url, outDir, name string, idx int) (string, error) {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
+			// 上一次失败若是永久性客户端错误，重试只会得到同样结果
+			if se, ok := err.(*statusErr); ok && se.code >= 400 && se.code < 500 && se.code != http.StatusRequestTimeout && se.code != http.StatusTooManyRequests {
+				return "", err
+			}
 			time.Sleep(time.Duration(1<<attempt) * time.Second)
 		}
 		var file string
@@ -198,7 +208,7 @@ func downloadOnce(client *http.Client, url, outDir, name string, idx int) (strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", &statusErr{resp.StatusCode}
 	}
 
 	ext := path.Ext(strings.SplitN(url, "?", 2)[0])

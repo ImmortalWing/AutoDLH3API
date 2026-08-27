@@ -61,6 +61,22 @@ function makeMediaEl(src) {
 
 function fileName(p) { return p.split(/[\\/]/).pop(); }
 
+// ---------- 点击放大预览（参考图 / 参考视频共用 #previewMask 遮罩） ----------
+// 视频另建一个 VPlayer 实例，与上传区的小播放器互不干扰
+function openPreview(dataUrl, isVideo) {
+  const box = $("previewBox");
+  box.innerHTML = "";
+  const el = isVideo ? VPlayer.create(dataUrl) : document.createElement("img");
+  if (!isVideo) el.src = dataUrl;
+  box.appendChild(el);
+  $("previewMask").classList.remove("hidden");
+}
+
+$("previewMask").addEventListener("click", () => {
+  $("previewMask").classList.add("hidden");
+  $("previewBox").innerHTML = "";  // 销毁播放器，停止视频解码
+});
+
 // ---------- 瀑布流布局：按卡片顺序分配到当前最短的列，保证从左到右、从上到下 ----------
 // 用法：渲染方把卡片按顺序存入 grid._cards，然后调 masonryLayout(grid)
 function masonryLayout(grid) {

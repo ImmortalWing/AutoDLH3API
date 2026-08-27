@@ -9,7 +9,7 @@ import (
 type Workflow struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
-	Kind        string   `json:"kind"` // text | firstlast | multi | multiaudio | lipsync | tts
+	Kind        string   `json:"kind"` // text | firstlast | multi | multiaudio | lipsync | tts | vidref
 	Resolutions []string `json:"resolutions"`
 	DefRes      string   `json:"def_res"`
 	DurMin      int      `json:"dur_min"`
@@ -20,12 +20,16 @@ type Workflow struct {
 	MaxImages   int      `json:"max_images"`
 	MinAudio    int      `json:"min_audio"`
 	MaxAudio    int      `json:"max_audio"`
+	MinVideo    int      `json:"min_video"`
+	MaxVideo    int      `json:"max_video"`
 	AcceptImg   []string `json:"accept_img"`
 	AcceptAudio []string `json:"accept_audio"`
+	AcceptVideo []string `json:"accept_video"`
 }
 
 var imgTypes = []string{"image/jpeg", "image/png", "image/webp"}
 var audTypes = []string{"audio/mpeg", "audio/wav", "audio/mp4", "audio/flac"}
+var vidTypes = []string{"video/mp4", "video/webm"}
 
 var autodlWorkflows = []Workflow{
 	{
@@ -76,6 +80,11 @@ var autodlWorkflows = []Workflow{
 		MinAudio: 1, MaxAudio: 1,
 		AcceptImg: imgTypes, AcceptAudio: []string{"audio/mpeg", "audio/wav"},
 	},
+	{
+		ID: "wan2.2animate-v4-motion_retargeting", Name: "动作迁移wan2.2", Kind: "vidref",
+		MinImages: 1, MaxImages: 1, MinVideo: 1, MaxVideo: 1,
+		AcceptImg: imgTypes, AcceptAudio: audTypes, AcceptVideo: vidTypes,
+	},
 }
 
 // FindWorkflow 按 ID 查找 AutoDL 工作流
@@ -97,6 +106,8 @@ type SubmitInput struct {
 	Resolution string   `json:"resolution"`
 	Images     []string `json:"images"` // data URI
 	Audios     []string `json:"audios"` // data URI
+	Videos     []string `json:"videos"` // data URI
+	Seed       *int     `json:"seed"`   // 选填，nil 表示不指定
 }
 
 // BuildParams 按工作流类型把统一输入映射为 API 请求参数
@@ -107,10 +118,16 @@ func BuildParams(wf *Workflow, in *SubmitInput) (map[string]any, error) {
 	if len(in.Audios) < wf.MinAudio || len(in.Audios) > wf.MaxAudio {
 		return nil, fmt.Errorf("%s 需要 %d~%d 段参考音频，当前 %d 段", wf.Name, wf.MinAudio, wf.MaxAudio, len(in.Audios))
 	}
+	if len(in.Videos) < wf.MinVideo || len(in.Videos) > wf.MaxVideo {
+		return nil, fmt.Errorf("%s 需要 %d~%d 个参考视频，当前 %d 个", wf.Name, wf.MinVideo, wf.MaxVideo, len(in.Videos))
+	}
 	if err := checkMIME(in.Images, wf.AcceptImg, "图片"); err != nil {
 		return nil, err
 	}
 	if err := checkMIME(in.Audios, wf.AcceptAudio, "音频"); err != nil {
+		return nil, err
+	}
+	if err := checkMIME(in.Videos, wf.AcceptVideo, "视频"); err != nil {
 		return nil, err
 	}
 
@@ -130,6 +147,14 @@ func BuildParams(wf *Workflow, in *SubmitInput) (map[string]any, error) {
 		p["ref_audio_0"] = in.Audios[0]
 		p["audio_duration"] = clampDur(wf, in.Duration)
 		p["resolution"] = in.Resolution
+		return p, nil
+
+	case "vidref":
+		p["ref_image"] = in.Images[0]
+		p["ref_video"] = in.Videos[0]
+		if in.Seed != nil {
+			p["seed"] = *in.Seed
+		}
 		return p, nil
 	}
 

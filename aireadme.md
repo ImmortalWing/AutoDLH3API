@@ -61,7 +61,7 @@ web/js (JS)  ──window.goXxx()──▶  internal/app bind_*.go  ──▶  s
 | 文件 | 职责 |
 |---|---|
 | `util.js` | 公共工具：`$`、`esc`、`setStatus`、`promptEl`/autoGrow、`beep`、`makeMediaEl`、`fileName`、瀑布流布局 |
-| `gen.js` | 生成页全部逻辑 + 全局状态变量（CATALOG/PLATFORM/FILE_BASE/PROMPTS_BASE/images/audios）：平台/工作流/参考文件/提交/任务列表/预设 |
+| `gen.js` | 生成页全部逻辑 + 全局状态变量（CATALOG/PLATFORM/FILE_BASE/PROMPTS_BASE/images/audios/videos）：平台/工作流/参考文件/提交/任务列表/预设 |
 | `prompts.js` | 提示词库页：列表/搜索/新建/编辑/效果图上传/从预设与历史导入 |
 | `history.js` | 历史记录页：瀑布流渲染、播放器挂载 |
 | `settings.js` | 设置页：主题切换（applyTheme/autoTheme）、Token/并发/超时/输出目录保存 |
@@ -82,7 +82,7 @@ web/js (JS)  ──window.goXxx()──▶  internal/app bind_*.go  ──▶  s
 
 - **加一个新的 goXxx 绑定**：按域在 `internal/app/bind_*.go` 里 `w.Bind(...)` → 对应 `web/js/*.js` 里 `await window.goXxx()`。
 - **加持久化数据**：仿 `internal/store/promptlib.go` 新建 Store 文件 → `app.New` 里 Load 并存为 App 字段 → 在 bind 文件里使用。
-- **加工作流**：改 `internal/catalog/catalog.go` 的 `autodlWorkflows` 列表（`Workflow` 结构含 kind/dur/resolutions 等约束，前端按 kind 显隐表单）。
+- **加工作流**：改 `internal/catalog/catalog.go` 的 `autodlWorkflows` 列表（`Workflow` 结构含 kind/dur/resolutions 等约束，前端按 kind 显隐表单；kind 目前取值 text/firstlast/multi/multiaudio/lipsync/tts/vidref，vidref=图片+参考视频+可选 seed，新增 kind 需同步 `web/js/gen.js` 的 KIND_NAMES 与 renderForm 显隐逻辑）。
 - **加平台**：`client/` 实现 `Provider` + init 注册；`internal/catalog/platforms.go` 加注册表项。
 - **加前端标签页**：`ui.html` 加标签按钮和页容器 → `web/js/` 新建模块 → 加进 `jsOrder` → `main.js` 注册切换。
 

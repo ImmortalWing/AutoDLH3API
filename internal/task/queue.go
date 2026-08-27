@@ -47,6 +47,7 @@ type Task struct {
 
 	input  catalog.SubmitInput
 	params map[string]any
+	kind   string // 工作流类型快照（计费费率按类型区分）
 }
 
 type Queue struct {
@@ -54,11 +55,12 @@ type Queue struct {
 	history *store.HistoryStore
 	emit    EmitFunc
 	flash   func()
-	sem     chan struct{} // 并发信号量，容量即并发数
 
-	mu    sync.Mutex
-	seq   int
-	tasks []*Task
+	mu      sync.Mutex
+	maxConc int // 最大并发数，可经 SetConcurrency 动态调整
+	running int // 正在运行的任务数
+	seq     int
+	tasks   []*Task
 }
 
 // New 创建任务队列；emit 推送状态快照，flash 在任务结束时提醒（可为 nil）
@@ -67,7 +69,19 @@ func New(cfg *client.Config, history *store.HistoryStore, emit EmitFunc, flash f
 	if n <= 0 {
 		n = 2
 	}
-	return &Queue{cfg: cfg, history: history, emit: emit, flash: flash, sem: make(chan struct{}, n)}
+	return &Queue{cfg: cfg, history: history, emit: emit, flash: flash, maxConc: n}
+}
+
+// SetConcurrency 动态调整最大并发数（设置面板保存后立即生效）；
+// 调大时立刻补位调度排队任务，调小时不中断运行中的任务，只停止新任务启动
+func (q *Queue) SetConcurrency(n int) {
+	if n <= 0 {
+		n = 2
+	}
+	q.mu.Lock()
+	q.maxConc = n
+	q.startQueuedLocked()
+	q.mu.Unlock()
 }
 
 // Enqueue 入队（校验已在 goSubmit 完成），返回本地任务 ID
@@ -83,10 +97,11 @@ func (q *Queue) Enqueue(p *catalog.Platform, wf *catalog.Workflow, in catalog.Su
 		WfName:       wf.Name,
 		Prompt:       in.Prompt,
 		Status:       Queued,
-		Cost:         calcCost(in.Duration, in.Resolution, now),
+		Cost:         calcCost(wf.Kind, in.Duration, in.Resolution, now),
 		CreatedAt:    now.Format("2006-01-02 15:04:05"),
 		input:        in,
 		params:       params,
+		kind:         wf.Kind,
 	}
 	q.tasks = append(q.tasks, t)
 	q.mu.Unlock()
@@ -138,10 +153,11 @@ func (q *Queue) Retry(id string) (string, error) {
 			WfName:       t.WfName,
 			Prompt:       t.Prompt,
 			Status:       Queued,
-			Cost:         calcCost(t.input.Duration, t.input.Resolution, now),
+			Cost:         calcCost(t.kind, t.input.Duration, t.input.Resolution, now),
 			CreatedAt:    now.Format("2006-01-02 15:04:05"),
 			input:        t.input,
 			params:       t.params,
+			kind:         t.kind,
 		}
 		q.tasks = append(q.tasks, nt)
 		newID := nt.ID
@@ -207,21 +223,25 @@ func (q *Queue) ClearAll() (removed, running int) {
 	return removed, running
 }
 
-// dispatch 在信号量有余量时把 QUEUED 任务置为 RUNNING 并启动执行
+// dispatch 把排队任务按并发余量逐个启动为 RUNNING
 func (q *Queue) dispatch() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.startQueuedLocked()
+}
+
+// startQueuedLocked 从队首找 QUEUED 任务，在并发上限内启动；须持有 q.mu
+func (q *Queue) startQueuedLocked() {
 	for _, t := range q.tasks {
 		if t.Status != Queued {
 			continue
 		}
-		select {
-		case q.sem <- struct{}{}:
-			t.Status = Running
-			go q.run(t)
-		default:
+		if q.running >= q.maxConc {
 			return
 		}
+		t.Status = Running
+		q.running++
+		go q.run(t)
 	}
 }
 
@@ -246,8 +266,10 @@ func (q *Queue) update(t *Task, f func()) {
 // run 执行单个任务：Submit → Poll → Download → 写历史
 func (q *Queue) run(t *Task) {
 	defer func() {
-		<-q.sem
-		q.dispatch()
+		q.mu.Lock()
+		q.running--
+		q.startQueuedLocked()
+		q.mu.Unlock()
 		q.push()
 	}()
 
@@ -263,6 +285,7 @@ func (q *Queue) run(t *Task) {
 		Resolution: t.input.Resolution,
 		Images:     len(t.input.Images),
 		Audios:     len(t.input.Audios),
+		Videos:     len(t.input.Videos),
 		Cost:       t.Cost,
 		Status:     "FAILED",
 	}
