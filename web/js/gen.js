@@ -68,6 +68,7 @@ async function loadPlatform(pid) {
   if (st.resolution && [...$("resolution").options].some(o => o.value === st.resolution)) {
     $("resolution").value = st.resolution;
   }
+  $("fixPos").checked = !!st.fix_pos;
   settingsReady = true;
   applyTheme(st.theme);
   if (!d.has_token) setStatus("该平台未配置 Token，请在 config.json 的 platforms 中填写", "error");
@@ -82,19 +83,21 @@ function saveSettings() {
     prompt: $("prompt").value,
     duration: +$("duration").value || 0,
     resolution: $("resolution").value,
+    fix_pos: $("fixPos").checked,
     theme: THEME
   }));
 }
 ["prompt", "duration", "resolution"].forEach(id => $(id).addEventListener("change", saveSettings));
+$("fixPos").addEventListener("change", () => { saveSettings(); renderFiles(); });
 
 // ---------- 工作流列表 ----------
 function renderList() {
   const el = $("wflist");
   el.innerHTML = "";
-  CATALOG.forEach(w => {
+  CATALOG.forEach((w, i) => {
     const d = document.createElement("div");
     d.className = "wf-item" + (w.id === selectedId ? " sel" : "");
-    d.innerHTML = `<span>${w.name}</span><span class="kind">${KIND_NAMES[w.kind] || ""}</span>`;
+    d.innerHTML = `<span><span class="idx">${i + 1}.</span> ${w.name}</span><span class="kind">${KIND_NAMES[w.kind] || ""}</span>`;
     d.onclick = () => selectWorkflow(w.id);
     el.appendChild(d);
   });
@@ -119,7 +122,7 @@ function renderForm() {
   const noDurRes = k === "tts" || k === "vidref";
   $("durBox").classList.toggle("hidden", noDurRes);
   $("resBox").classList.toggle("hidden", noDurRes);
-  $("seedBox").classList.toggle("hidden", k !== "vidref");
+  $("seedBox").classList.toggle("hidden", !(k === "vidref" || k === "multi"));
   $("vidBox").classList.toggle("hidden", k !== "vidref");
   $("durLabel").textContent = w.dur_label || "时长（秒）";
 
@@ -151,9 +154,28 @@ function renderFormCounts(w) {
 
 // ---------- 文件 ----------
 const ACCEPT_IMG = ["image/jpeg", "image/png", "image/webp"];
-const ACCEPT_AUD = ["audio/mpeg", "audio/wav", "audio/mp4", "audio/flac"];
+// audio/x-m4a、audio/x-wav 是 Chromium 对 .m4a/.wav 的非标准报法，提交前统一归一化
+const ACCEPT_AUD = ["audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/x-m4a", "audio/flac"];
 const ACCEPT_VID = ["video/mp4", "video/webm"];
 const MAX_IMG = 9, MAX_AUD = 3, MAX_VID = 1;
+
+// 文件选择框有时给空 MIME，按扩展名兜底识别
+const EXT_MIME = {
+  m4a: "audio/x-m4a", m4b: "audio/x-m4a", mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac",
+  mp4: "video/mp4", webm: "video/webm",
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp"
+};
+function sniffMime(f) {
+  if (f.type) return f.type;
+  const ext = (f.name.split(".").pop() || "").toLowerCase();
+  return EXT_MIME[ext] || "";
+}
+// 归一化成后端 checkMIME 接受的标准类型
+function normAudMime(m) {
+  if (m === "audio/x-m4a" || m === "audio/m4a") return "audio/mp4";
+  if (m === "audio/x-wav" || m === "audio/wave") return "audio/wav";
+  return m;
+}
 
 function pick(kind) { $(kind === "img" ? "fileImg" : kind === "vid" ? "fileVid" : "fileAud").click(); }
 
@@ -167,21 +189,76 @@ function addFiles(input, kind) {
   const accept = kind === "img" ? ACCEPT_IMG : kind === "vid" ? ACCEPT_VID : ACCEPT_AUD;
   for (const f of input.files) {
     if (list.length >= max) { setStatus(`最多 ${max} 个文件`, "error"); break; }
-    let mime = f.type;
-    if (kind === "aud" && mime === "video/mp4") mime = "audio/mp4"; // MP4 视频按音频处理
-    if (!accept.includes(mime)) { setStatus(`不支持的类型: ${f.name}（${f.type || "未知"}）`, "error"); continue; }
-    const r = new FileReader();
-    r.onload = ev => {
-      let url = ev.target.result;
-      if (mime !== f.type) url = url.replace(/^data:[^;]+/, "data:" + mime);
-      const entry = { name: f.name, dataUrl: url };
-      list.push(entry);
-      if (kind === "vid") measureVidDur(entry);
-      renderFiles();
-    };
-    r.readAsDataURL(f);
+    const rawMime = sniffMime(f);
+    // 参考音频位置的 MP4/WebM 是视频内容，需先抽取音轨（见 loadOne），单独放行
+    const isVidAsAud = kind === "aud" && (rawMime === "video/mp4" || rawMime === "video/webm");
+    let mime = kind === "aud" ? normAudMime(rawMime) : rawMime;
+    if (!isVidAsAud && !accept.includes(mime)) { setStatus(`不支持的类型: ${f.name}（${rawMime || "未知"}）`, "error"); continue; }
+    loadOne(f, kind, list, mime, isVidAsAud);
   }
   input.value = "";
+}
+
+function loadOne(f, kind, list, mime, isVidAsAud) {
+  const push = url => {
+    if (!isVidAsAud && mime !== f.type) url = url.replace(/^data:[^;]+/, "data:" + mime);
+    const entry = { name: f.name, dataUrl: url };
+    list.push(entry);
+    if (kind === "vid") measureVidDur(entry);
+    renderFiles();
+  };
+  const fail = e => {
+    console.error(e);
+    setStatus(`读取文件失败: ${f.name}（${(e && e.message) || e}）`, "error");
+  };
+  if (isVidAsAud) {
+    // 只改 MIME 标签服务端解不出音频（RequestParameterIsWrong），真正抽出音轨转 WAV 再提交
+    videoToWavDataUrl(f).then(push).catch(fail);
+  } else {
+    const r = new FileReader();
+    r.onload = ev => push(ev.target.result);
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(f);
+  }
+}
+
+// 用 AudioContext 解码视频文件里的音轨，重编码为 16bit PCM WAV 的 data URI
+async function videoToWavDataUrl(file) {
+  const buf = await file.arrayBuffer();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  let audio;
+  try {
+    audio = await ctx.decodeAudioData(buf);
+  } catch (e) {
+    throw new Error("无法从该文件解码出音频轨");
+  } finally {
+    ctx.close();
+  }
+  const nch = Math.min(audio.numberOfChannels, 2), sr = audio.sampleRate, len = audio.length;
+  const size = 44 + len * nch * 2;
+  const ab = new ArrayBuffer(size), dv = new DataView(ab);
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0, "RIFF"); dv.setUint32(4, size - 8, true); ws(8, "WAVE");
+  ws(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true);
+  dv.setUint16(22, nch, true); dv.setUint32(24, sr, true);
+  dv.setUint32(28, sr * nch * 2, true); dv.setUint16(32, nch * 2, true); dv.setUint16(34, 16, true);
+  ws(36, "data"); dv.setUint32(40, len * nch * 2, true);
+  const chans = [];
+  for (let c = 0; c < nch; c++) chans.push(audio.getChannelData(c));
+  let o = 44;
+  for (let i = 0; i < len; i++) {
+    for (let c = 0; c < nch; c++) {
+      const v = Math.max(-1, Math.min(1, chans[c][i]));
+      dv.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+      o += 2;
+    }
+  }
+  const u8 = new Uint8Array(ab);
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  }
+  return "data:audio/wav;base64," + btoa(bin);
 }
 
 // 读取参考视频时长（秒），动作迁移按生成视频秒数计费，时长 ≈ 参考视频时长
@@ -200,10 +277,11 @@ dz.addEventListener("drop", e => {
   const imgFiles = [], audFiles = [], vidFiles = [];
   const isVidRef = wf() && wf().kind === "vidref";
   for (const f of e.dataTransfer.files) {
-    if (ACCEPT_IMG.includes(f.type)) imgFiles.push(f);
-    else if (isVidRef && ACCEPT_VID.includes(f.type)) vidFiles.push(f);
-    else if (ACCEPT_AUD.includes(f.type) || f.type === "video/mp4") audFiles.push(f);
-    else setStatus(`无法识别: ${f.name}（${f.type || "未知类型"}）`, "error");
+    const mime = sniffMime(f);
+    if (ACCEPT_IMG.includes(mime)) imgFiles.push(f);
+    else if (isVidRef && ACCEPT_VID.includes(mime)) vidFiles.push(f);
+    else if (ACCEPT_AUD.includes(normAudMime(mime)) || mime === "video/mp4" || mime === "video/webm") audFiles.push(f);
+    else setStatus(`无法识别: ${f.name}（${mime || "未知类型"}）`, "error");
   }
   if (imgFiles.length) addFiles({ files: imgFiles, value: "" }, "img");
   if (audFiles.length) addFiles({ files: audFiles, value: "" }, "aud");
@@ -218,13 +296,30 @@ function delFile(kind, i) {
 function renderFiles() {
   const w = wf();
   const il = $("imgList"); il.innerHTML = "";
+  const fixPos = $("fixPos").checked;
+  let dragIdx = -1;
   images.forEach((f, i) => {
     const d = document.createElement("div");
     d.className = "thumb";
+    d.dataset.pos = i + 1;
     let tag = "";
     if (w && w.kind === "firstlast") tag = i === 0 ? "首帧" : "尾帧";
-    d.innerHTML = `<img src="${esc(f.dataUrl)}">${tag ? `<div class="tag">${tag}</div>` : ""}<div class="del" onclick="delFile('img',${i})">×</div>`;
+    d.innerHTML = `<div class="pos">${i + 1}</div><img src="${esc(f.dataUrl)}">${tag ? `<div class="tag">${tag}</div>` : ""}<div class="del" onclick="delFile('img',${i})">×</div>`;
     d.querySelector("img").onclick = () => openPreview(f.dataUrl, false);
+    // 固定位置开关关闭时允许拖动调序，提交时按当前顺序映射 ref_image_0..n
+    d.draggable = !fixPos;
+    d.ondragstart = e => { dragIdx = i; e.dataTransfer.effectAllowed = "move"; };
+    d.ondragover = e => { e.preventDefault(); if (dragIdx >= 0 && dragIdx !== i) d.classList.add("drag-over"); };
+    d.ondragleave = () => d.classList.remove("drag-over");
+    d.ondrop = e => {
+      e.preventDefault();
+      d.classList.remove("drag-over");
+      if (dragIdx < 0 || dragIdx === i) return;
+      const [moved] = images.splice(dragIdx, 1);
+      images.splice(i, 0, moved);
+      renderFiles();
+    };
+    d.ondragend = () => { dragIdx = -1; };
     il.appendChild(d);
   });
   const al = $("audList"); al.innerHTML = "";
@@ -293,7 +388,7 @@ async function submit() {
   saveSettings();
   const seedStr = $("seed").value.trim();
   let seed = null;
-  if (w.kind === "vidref" && seedStr !== "") {
+  if ((w.kind === "vidref" || w.kind === "multi") && seedStr !== "") {
     seed = Number(seedStr);
     if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); return; }
   }
@@ -438,12 +533,13 @@ function renderPresets() {
   const el = $("presetList");
   el.innerHTML = "";
   const kw = ($("presetFilter").value || "").trim().toLowerCase();
-  PRESETS.filter(p => !kw || p.name.toLowerCase().includes(kw) || (p.prompt || "").toLowerCase().includes(kw))
-    .forEach(p => {
+  PRESETS.map((p, i) => ({ p, i }))
+    .filter(({ p }) => !kw || p.name.toLowerCase().includes(kw) || (p.prompt || "").toLowerCase().includes(kw))
+    .forEach(({ p, i }) => {
     const d = document.createElement("div");
     d.className = "preset-item";
     d.innerHTML =
-      `<div style="min-width:0"><div class="pname">${esc(p.name)}</div>` +
+      `<div style="min-width:0"><div class="pname"><span class="idx">${i + 1}.</span> ${esc(p.name)}</div>` +
       `<div class="pmeta">${(p.images || []).length}图 ${(p.audios || []).length}音频 ${(p.videos || []).length}视频 · ${esc(p.created_at || "")}</div></div>` +
       `<div style="display:flex;align-items:center;gap:8px;flex-shrink:0">` +
       `<span class="psave" title="用当前参数覆盖此预设">更新预设</span>` +
@@ -473,6 +569,7 @@ function buildPresetPayload(name) {
     prompt: $("prompt").value,
     duration: +$("duration").value || w.dur_def,
     resolution: $("resolution").value,
+    fix_pos: $("fixPos").checked,
     images: images.map(f => ({ name: f.name, data_url: f.dataUrl })),
     audios: audios.map(f => ({ name: f.name, data_url: f.dataUrl })),
     videos: videos.map(f => ({ name: f.name, data_url: f.dataUrl }))
@@ -564,6 +661,7 @@ async function applyPreset(p) {
   if (p.resolution && [...$("resolution").options].some(o => o.value === p.resolution)) {
     $("resolution").value = p.resolution;
   }
+  $("fixPos").checked = !!p.fix_pos;
   images = await presetToFormList(p.images);
   audios = await presetToFormList(p.audios);
   videos = await presetToFormList(p.videos);

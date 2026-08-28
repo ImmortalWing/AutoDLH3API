@@ -28,7 +28,8 @@ type Workflow struct {
 }
 
 var imgTypes = []string{"image/jpeg", "image/png", "image/webp"}
-var audTypes = []string{"audio/mpeg", "audio/wav", "audio/mp4", "audio/flac"}
+// x-m4a/x-wav 是 Chromium 对 .m4a/.wav 的报法，兼容旧预设里可能存下的 MIME
+var audTypes = []string{"audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/x-m4a", "audio/flac"}
 var vidTypes = []string{"video/mp4", "video/webm"}
 
 var autodlWorkflows = []Workflow{
@@ -54,6 +55,13 @@ var autodlWorkflows = []Workflow{
 		ID: "minimax_h3_lightx2v_v5_15s", Name: "H3多图生视频15秒", Kind: "multi",
 		Resolutions: []string{"480p竖", "768p竖", "480p横", "768p横", "480p(1:1)", "768p(1:1)"},
 		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "时长（秒）",
+		MinImages: 1, MaxImages: 9, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		// H3 多图生视频（12秒，b99_003 版）：ref_image_0..8 + prompt + duration + resolution + 选填 seed
+		ID: "minimax_h3_b99_003_12s", Name: "H3多图生视频12秒", Kind: "multi",
+		Resolutions: []string{"736p竖", "736p横", "736p(1:1)"},
+		DefRes: "736p竖", DurMin: 1, DurMax: 12, DurDef: 5, DurLabel: "时长（秒）",
 		MinImages: 1, MaxImages: 9, AcceptImg: imgTypes, AcceptAudio: audTypes,
 	},
 	{
@@ -177,6 +185,9 @@ func BuildParams(wf *Workflow, in *SubmitInput) (map[string]any, error) {
 			for i, aud := range in.Audios {
 				p[fmt.Sprintf("ref_audio_%d", i)] = aud
 			}
+		}
+		if in.Seed != nil {
+			p["seed"] = *in.Seed
 		}
 	}
 	return p, nil

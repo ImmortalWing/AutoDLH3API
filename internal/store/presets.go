@@ -32,6 +32,7 @@ type Preset struct {
 	Prompt     string       `json:"prompt"`
 	Duration   int          `json:"duration"`
 	Resolution string       `json:"resolution"`
+	FixPos     bool         `json:"fix_pos"` // 参考图固定位置开关
 	Images     []PresetFile `json:"images"`
 	Audios     []PresetFile `json:"audios"`
 	Videos     []PresetFile `json:"videos"`
@@ -206,7 +207,7 @@ func (s *PresetStore) hydrated(list []Preset) []Preset {
 	return out
 }
 
-// Save 新增或按名覆盖预设；新保存的预设排到列表最前
+// Save 新增或按名覆盖预设；保存（含覆盖更新）的预设排到列表最前
 func (s *PresetStore) Save(presetJSON string) error {
 	var p Preset
 	if err := json.Unmarshal([]byte(presetJSON), &p); err != nil {
@@ -223,19 +224,16 @@ func (s *PresetStore) Save(presetJSON string) error {
 	if p.CreatedAt == "" {
 		p.CreatedAt = time.Now().Format("2006-01-02 15:04:05")
 	}
-	replaced := false
 	for i, e := range s.Presets {
 		if e.Name == p.Name {
-			s.Presets[i] = p
-			replaced = true
+			// 覆盖保存同样置顶：先移除原位置再插到最前
+			s.Presets = append(s.Presets[:i], s.Presets[i+1:]...)
 			break
 		}
 	}
-	if !replaced {
-		s.Presets = append([]Preset{p}, s.Presets...)
-		if len(s.Presets) > maxPresets {
-			s.Presets = s.Presets[:maxPresets]
-		}
+	s.Presets = append([]Preset{p}, s.Presets...)
+	if len(s.Presets) > maxPresets {
+		s.Presets = s.Presets[:maxPresets]
 	}
 	s.cleanupOrphansLocked()
 	return s.saveLocked()

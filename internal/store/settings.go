@@ -15,7 +15,8 @@ type UISettings struct {
 	Prompt     string `json:"prompt"`
 	Duration   int    `json:"duration"`
 	Resolution string `json:"resolution"`
-	Theme      string `json:"theme"` // "dark"/"light"；空=按时间自动（8:00-24:00 深色，其余浅色）
+	Theme      string `json:"theme"`   // "dark"/"light"；空=按时间自动（8:00-24:00 深色，其余浅色）
+	FixPos     bool   `json:"fix_pos"` // 参考图固定位置：开启后不可拖动调序
 }
 
 type SettingsStore struct {
