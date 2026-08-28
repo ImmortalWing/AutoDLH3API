@@ -88,7 +88,16 @@ function saveSettings() {
   }));
 }
 ["prompt", "duration", "resolution"].forEach(id => $(id).addEventListener("change", saveSettings));
-$("fixPos").addEventListener("change", () => { saveSettings(); renderFiles(); });
+// 开关切换：以当前显示顺序为准重排槽位，避免编号与实际顺序脱节；开启后删除会留空位
+$("fixPos").addEventListener("change", () => {
+  renumberSlots();
+  saveSettings();
+  renderFiles();
+  const on = $("fixPos").checked;
+  setStatus(on
+    ? "固定位置已开启：参考图按 图1、图2… 锁定，删除后原位置留空，可点空位补图"
+    : "固定位置已关闭：可拖动缩略图调整顺序", "ok");
+});
 
 // ---------- 工作流列表 ----------
 function renderList() {
@@ -203,6 +212,7 @@ function loadOne(f, kind, list, mime, isVidAsAud) {
   const push = url => {
     if (!isVidAsAud && mime !== f.type) url = url.replace(/^data:[^;]+/, "data:" + mime);
     const entry = { name: f.name, dataUrl: url };
+    if (kind === "img") entry.slot = takeImgSlot(); // 固定位置模式的槽位号
     list.push(entry);
     if (kind === "vid") measureVidDur(entry);
     renderFiles();
@@ -288,40 +298,148 @@ dz.addEventListener("drop", e => {
   if (vidFiles.length) addFiles({ files: vidFiles, value: "" }, "vid");
 });
 
+// 固定位置：返回当前未被占用的最小槽位号（从 1 开始），删除腾出的槽位优先复用
+function nextImgSlot() {
+  const used = new Set(images.map(f => f.slot));
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
+
+// 按当前顺序重排槽位号（关闭固定 / 切换开关 / 非固定模式下调序或删除后调用）
+function renumberSlots() { images.forEach((f, i) => f.slot = i + 1); }
+
+// 槽位号缺失或重复时补齐（加载预设等外部数据后调用，保留原有的空位布局）
+function normalizeSlots() {
+  const used = new Set();
+  images.forEach(f => {
+    if (f.slot && !used.has(f.slot)) used.add(f.slot);
+    else f.slot = 0;              // 0 / 重复 → 待重新分配
+  });
+  images.forEach(f => { if (!f.slot) f.slot = nextImgSlot(); });
+}
+
+// 固定位置模式下点击空位补图：记下目标槽位，下一次选文件即占用它
+let pendingSlot = 0;
+function takeImgSlot() {
+  const s = pendingSlot;
+  pendingSlot = 0;
+  return s && !images.some(f => f.slot === s) ? s : nextImgSlot();
+}
+$("fileImg").addEventListener("cancel", () => { pendingSlot = 0; });
+
 function delFile(kind, i) {
   (kind === "img" ? images : kind === "vid" ? videos : audios).splice(i, 1);
+  // 固定位置模式下删除保留空槽位（其余图编号不变），否则按新顺序连续重排
+  if (kind === "img" && !$("fixPos").checked) renumberSlots();
   renderFiles();
+}
+
+// ---------- 替换参考文件（放大预览中拖入文件 / 拖入缩略图，或点"替换…"选文件） ----------
+// 保持原槽位号不变，替换后重绘缩略图并刷新预览内容
+function replaceRefFile(kind, idx, file) {
+  const list = kind === "vid" ? videos : images;
+  if (!list[idx]) return;
+  pvReset();
+  const r = new FileReader();
+  r.onload = ev => {
+    const item = { name: file.name, dataUrl: ev.target.result };
+    if (kind === "img") item.slot = list[idx].slot || nextImgSlot();
+    list[idx] = item;
+    if (kind === "vid") measureVidDur(item);
+    renderFiles();
+    if (!pvHidden()) pvRender();
+    setStatus(`已替换参考${kind === "vid" ? "视频" : "图"}：${file.name}`, "ok");
+  };
+  r.onerror = () => setStatus(`读取文件失败: ${file.name}`, "error");
+  r.readAsDataURL(file);
+}
+
+// 用另一个参考文件的副本覆盖指定位置（拖缩略图到放大预览上）
+function replaceRefWith(kind, idx, srcIdx) {
+  const list = kind === "vid" ? videos : images;
+  const src = list[srcIdx];
+  if (!list[idx] || !src || srcIdx === idx) return;
+  pvReset();
+  const item = { name: src.name, dataUrl: src.dataUrl };
+  if (kind === "img") item.slot = list[idx].slot || nextImgSlot();
+  list[idx] = item;
+  if (kind === "vid") measureVidDur(item);
+  renderFiles();
+  if (!pvHidden()) pvRender();
+  setStatus(`已替换参考${kind === "vid" ? "视频" : "图"}：${src.name}`, "ok");
+}
+
+// 预览工具条"替换…"按钮：按当前预览类型弹出文件选择
+$("fileReplace").addEventListener("change", e => {
+  const f = e.target.files[0];
+  if (f) replaceRefFile(PV.kind, PV.idx, f);
+  e.target.value = "";
+});
+
+// 单张参考图缩略图；dispIdx 是界面上的显示序号（固定模式下即槽位号）
+function makeImgThumb(i, dispIdx, fixPos, drag) {
+  const w = wf(), f = images[i];
+  const d = document.createElement("div");
+  d.className = "thumb" + (fixPos ? " locked" : "");
+  let tag = "";
+  if (w && w.kind === "firstlast") tag = dispIdx === 1 ? "首帧" : "尾帧";
+  // 固定位置开启时显示固定槽位号（删除中间的图后其余编号不变）；关闭时按当前顺序编号
+  const pos = fixPos ? (f.slot || dispIdx) : dispIdx;
+  d.innerHTML = `<div class="pos">${pos}</div><img src="${esc(f.dataUrl)}">${tag ? `<div class="tag">${tag}</div>` : ""}<div class="del" onclick="delFile('img',${i})">×</div>`;
+  d.querySelector("img").onclick = () => pvOpen("img", i);
+  // 固定位置模式下位置锁定、不可拖动（替换为拖文件到预览上，或用预览工具条的"替换…"）
+  d.draggable = !fixPos;
+  d.ondragstart = e => {
+    drag.idx = i;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("application/x-h3ref", "img:" + i);
+  };
+  d.ondragover = e => {
+    if (fixPos) return;                 // 位置锁定：不接受任何放置，也就无法调序
+    e.preventDefault();
+    if (drag.idx >= 0 && drag.idx !== i) d.classList.add("drag-over");
+  };
+  d.ondragleave = () => d.classList.remove("drag-over");
+  d.ondrop = e => {
+    e.preventDefault();
+    d.classList.remove("drag-over");
+    if (fixPos || drag.idx < 0 || drag.idx === i) return;
+    const [moved] = images.splice(drag.idx, 1);
+    images.splice(i, 0, moved);
+    renumberSlots();
+    renderFiles();
+  };
+  d.ondragend = () => { drag.idx = -1; };
+  return d;
+}
+
+// 固定位置模式下被删除留下的空槽位：显示为占位块，点击可补图
+function makeEmptySlot(s) {
+  const d = document.createElement("div");
+  d.className = "thumb empty";
+  d.title = `图${s} 位置空缺，点击补一张图（关闭固定位置可重排）`;
+  d.innerHTML = `<div class="pos">${s}</div><div class="ph">＋</div>`;
+  d.onclick = () => { pendingSlot = s; $("fileImg").click(); };
+  return d;
 }
 
 function renderFiles() {
   const w = wf();
   const il = $("imgList"); il.innerHTML = "";
   const fixPos = $("fixPos").checked;
-  let dragIdx = -1;
-  images.forEach((f, i) => {
-    const d = document.createElement("div");
-    d.className = "thumb";
-    d.dataset.pos = i + 1;
-    let tag = "";
-    if (w && w.kind === "firstlast") tag = i === 0 ? "首帧" : "尾帧";
-    d.innerHTML = `<div class="pos">${i + 1}</div><img src="${esc(f.dataUrl)}">${tag ? `<div class="tag">${tag}</div>` : ""}<div class="del" onclick="delFile('img',${i})">×</div>`;
-    d.querySelector("img").onclick = () => openPreview(f.dataUrl, false);
-    // 固定位置开关关闭时允许拖动调序，提交时按当前顺序映射 ref_image_0..n
-    d.draggable = !fixPos;
-    d.ondragstart = e => { dragIdx = i; e.dataTransfer.effectAllowed = "move"; };
-    d.ondragover = e => { e.preventDefault(); if (dragIdx >= 0 && dragIdx !== i) d.classList.add("drag-over"); };
-    d.ondragleave = () => d.classList.remove("drag-over");
-    d.ondrop = e => {
-      e.preventDefault();
-      d.classList.remove("drag-over");
-      if (dragIdx < 0 || dragIdx === i) return;
-      const [moved] = images.splice(dragIdx, 1);
-      images.splice(i, 0, moved);
-      renderFiles();
-    };
-    d.ondragend = () => { dragIdx = -1; };
-    il.appendChild(d);
-  });
+  const drag = { idx: -1 };
+  if (fixPos) {
+    // 按槽位号从小到大渲染，中间被删掉的槽位留空占位
+    const bySlot = new Map();
+    images.forEach((f, i) => { if (f.slot && !bySlot.has(f.slot)) bySlot.set(f.slot, i); });
+    const maxSlot = images.reduce((m, f) => Math.max(m, f.slot || 0), 0);
+    for (let s = 1; s <= maxSlot; s++) {
+      il.appendChild(bySlot.has(s) ? makeImgThumb(bySlot.get(s), s, fixPos, drag) : makeEmptySlot(s));
+    }
+  } else {
+    images.forEach((f, i) => il.appendChild(makeImgThumb(i, i + 1, fixPos, drag)));
+  }
   const al = $("audList"); al.innerHTML = "";
   audios.forEach((f, i) => {
     const d = document.createElement("div");
@@ -333,6 +451,11 @@ function renderFiles() {
   videos.forEach((f, i) => {
     const d = document.createElement("div");
     d.className = "vprev";
+    d.draggable = true;
+    d.ondragstart = e => {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-h3ref", "vid:" + i);
+    };
     d.appendChild(window.VPlayer.create(f.dataUrl));
     const cap = document.createElement("div");
     cap.className = "cap";
@@ -349,7 +472,7 @@ function renderFiles() {
     zoom.className = "zoom";
     zoom.textContent = "⛶";
     zoom.title = "放大预览";
-    zoom.onclick = () => openPreview(f.dataUrl, true);
+    zoom.onclick = () => pvOpen("vid", i);
     d.appendChild(zoom);
     vl.appendChild(d);
   });
@@ -392,13 +515,25 @@ async function submit() {
     seed = Number(seedStr);
     if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); return; }
   }
+  const fixPos = $("fixPos").checked;
+  // 固定位置：按槽位号发送，删除腾出的空位用空串占位（后端跳过但保留 ref_image_N 的下标）
+  let imgUrls;
+  if (fixPos) {
+    // 按槽位号顺序发送，被删除腾出的空位用空串占位（后端跳过空串但保留 ref_image_N 的下标）
+    const bySlot = new Map(images.map(f => [f.slot, f.dataUrl]));
+    const maxSlot = Math.max(0, ...images.map(f => f.slot || 0));
+    imgUrls = [];
+    for (let s = 1; s <= maxSlot; s++) imgUrls.push(bySlot.get(s) || "");
+  } else {
+    imgUrls = images.map(f => f.dataUrl);
+  }
   const payload = {
     platform: PLATFORM,
     workflow_id: w.id,
     prompt: $("prompt").value.trim(),
     duration: w.kind === "vidref" ? Math.round((videos[0] && videos[0].dur) || 0) : (+$("duration").value || w.dur_def),
     resolution: $("resolution").value,
-    images: images.map(f => f.dataUrl),
+    images: imgUrls,
     audios: audios.map(f => f.dataUrl),
     videos: videos.map(f => f.dataUrl),
     seed
@@ -570,7 +705,7 @@ function buildPresetPayload(name) {
     duration: +$("duration").value || w.dur_def,
     resolution: $("resolution").value,
     fix_pos: $("fixPos").checked,
-    images: images.map(f => ({ name: f.name, data_url: f.dataUrl })),
+    images: images.map(f => ({ name: f.name, data_url: f.dataUrl, slot: f.slot || 0 })),
     audios: audios.map(f => ({ name: f.name, data_url: f.dataUrl })),
     videos: videos.map(f => ({ name: f.name, data_url: f.dataUrl }))
   };
@@ -637,7 +772,7 @@ async function presetToFormList(list) {
       if (f.file && PRESETS_BASE) url = await urlToDataURL(PRESETS_BASE + encodeURIComponent(f.file));
       else url = f.data_url;
       if (f.mime && url.startsWith("data:")) url = url.replace(/^data:[^;]+/, "data:" + f.mime);
-      out.push({ name: f.name, dataUrl: url });
+      out.push({ name: f.name, dataUrl: url, slot: f.slot || 0 });
     } catch (e) {
       setStatus(`参考文件加载失败，已跳过: ${f.name}`, "error");
     }
@@ -663,6 +798,8 @@ async function applyPreset(p) {
   }
   $("fixPos").checked = !!p.fix_pos;
   images = await presetToFormList(p.images);
+  // 旧预设没有记录槽位号（或槽位号重复），按顺序补齐，保留有效的空位布局
+  normalizeSlots();
   audios = await presetToFormList(p.audios);
   videos = await presetToFormList(p.videos);
   $("presetName").value = p.name || "";

@@ -61,20 +61,185 @@ function makeMediaEl(src) {
 
 function fileName(p) { return p.split(/[\\/]/).pop(); }
 
-// ---------- 点击放大预览（参考图 / 参考视频共用 #previewMask 遮罩） ----------
-// 视频另建一个 VPlayer 实例，与上传区的小播放器互不干扰
-function openPreview(dataUrl, isVideo) {
-  const box = $("previewBox");
-  box.innerHTML = "";
-  const el = isVideo ? VPlayer.create(dataUrl) : document.createElement("img");
-  if (!isVideo) el.src = dataUrl;
-  box.appendChild(el);
+// ---------- 放大预览（参考图 / 参考视频共用 #previewMask 遮罩） ----------
+// 图片：滚轮缩放（以光标为锚点）、按住拖动平移、双击在 适应/1:1 间切换、← → 切张
+//      拖入图片文件或把下方缩略图拖到预览上 → 替换当前参考图（gen.js 落库）
+// 视频：另建 VPlayer 实例，与上传区的小播放器互不干扰；不做缩放
+const PV = { kind: "img", idx: -1, scale: 1, fit: 1, tx: 0, ty: 0, drag: null, moved: false };
+const pvList = () => (PV.kind === "vid" ? videos : images);
+const pvOpen = (kind, idx) => {
+  PV.kind = kind; PV.idx = idx;
+  pvReset();
+  pvRender();
   $("previewMask").classList.remove("hidden");
-}
-
-$("previewMask").addEventListener("click", () => {
+};
+function pvClose() {
   $("previewMask").classList.add("hidden");
   $("previewBox").innerHTML = "";  // 销毁播放器，停止视频解码
+  PV.drag = null;
+}
+const pvHidden = () => $("previewMask").classList.contains("hidden");
+
+function pvRender() {
+  const list = pvList(), item = list[PV.idx];
+  if (!item) { pvClose(); return; }
+  const box = $("previewBox");
+  box.innerHTML = "";
+  PV.fit = 1;
+  if (PV.kind === "vid") {
+    box.appendChild(VPlayer.create(item.dataUrl));
+  } else {
+    const img = document.createElement("img");
+    img.src = item.dataUrl;
+    img.draggable = false;
+    img.ondblclick = e => { e.preventDefault(); Math.abs(PV.scale - 1) < 0.01 ? pvOne() : pvFit(); };
+    img.onload = pvMeasure;
+    box.appendChild(img);
+  }
+  const multi = list.length > 1;
+  $("pvName").textContent = item.name || "";
+  $("pvName").title = item.name || "";
+  // 固定位置模式下显示槽位号（图N），否则显示 当前/总数
+  $("pvIdx").textContent = PV.kind === "vid" ? "视频"
+    : ($("fixPos").checked ? `图${item.slot || PV.idx + 1}` : `${PV.idx + 1} / ${list.length}`);
+  $("pvPrev").disabled = !multi; $("pvNext").disabled = !multi;
+  $("pvDropKind").textContent = PV.kind === "vid" ? "参考视频" : "参考图";
+  $("pvReplace").title = PV.kind === "vid" ? "选择文件替换当前参考视频" : "选择文件替换当前参考图";
+  // 视频不做缩放，隐藏相关控件
+  ["pvFit", "pvOne", "pvZoom"].forEach(id => $(id).style.display = PV.kind === "vid" ? "none" : "");
+  pvApply();
+  // 图片尺寸就绪后的精确测量交给 img.onload → pvMeasure，这里不做冗余调用
+}
+
+// 适应态下图片被 max-width/max-height 压缩的比例，用于换算出真实显示百分比
+function pvMeasure() {
+  const img = $("previewBox").querySelector("img");
+  if (!img || !img.naturalWidth) return;
+  PV.fit = img.clientWidth / img.naturalWidth || 1;
+  pvApply();
+}
+
+function pvApply() {
+  $("previewBox").style.transform = `translate(${PV.tx}px, ${PV.ty}px) scale(${PV.scale})`;
+  $("pvZoom").textContent = Math.round(PV.scale * PV.fit * 100) + "%";
+}
+
+// 以 (mx,my)（相对舞台中心的坐标）为锚点缩放到 newScale
+function pvZoomAt(newScale, mx, my) {
+  const s2 = Math.min(20, Math.max(0.1, newScale)), k = s2 / PV.scale;
+  PV.tx = mx - k * (mx - PV.tx);
+  PV.ty = my - k * (my - PV.ty);
+  PV.scale = s2;
+  pvApply();
+}
+// 回到适应态（替换/切张时用，不依赖 pvApply 以免预览未打开时报错）
+function pvReset() { PV.scale = 1; PV.tx = 0; PV.ty = 0; PV.moved = false; }
+function pvFit() { pvReset(); pvApply(); }
+// 1:1 需要真实的适应比例，图片尚未加载完成（naturalWidth 为 0）时忽略
+function pvOne() {
+  const img = $("previewBox").querySelector("img");
+  if (!img || !img.naturalWidth) return;
+  pvZoomAt(1 / PV.fit, 0, 0);
+}
+function pvStep(d) {
+  const n = pvList().length;
+  if (n < 2) return;
+  PV.idx = (PV.idx + d + n) % n;
+  pvReset();
+  pvRender();
+}
+
+// ---- 交互：滚轮缩放 / 拖动平移 / 点击空白关闭 ----
+const stage = $("previewStage");
+stage.addEventListener("wheel", e => {
+  if (PV.kind !== "img" || pvHidden()) return;
+  e.preventDefault();
+  const r = stage.getBoundingClientRect();
+  pvZoomAt(PV.scale * Math.exp(-e.deltaY * 0.0015),
+    e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+}, { passive: false });
+
+stage.addEventListener("mousedown", e => {
+  if (e.button !== 0 || PV.kind !== "img" || pvHidden()) return;
+  PV.drag = { x: e.clientX, y: e.clientY, tx: PV.tx, ty: PV.ty };
+  PV.moved = false;
+  stage.classList.add("grabbing");
+});
+window.addEventListener("mousemove", e => {
+  if (!PV.drag) return;
+  const dx = e.clientX - PV.drag.x, dy = e.clientY - PV.drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) PV.moved = true;
+  PV.tx = PV.drag.tx + dx; PV.ty = PV.drag.ty + dy;
+  pvApply();
+});
+window.addEventListener("mouseup", () => { PV.drag = null; stage.classList.remove("grabbing"); });
+stage.addEventListener("mouseenter", () => { if (PV.kind === "img") stage.classList.add("grab"); });
+stage.addEventListener("mouseleave", () => stage.classList.remove("grab"));
+
+$("previewMask").addEventListener("click", e => {
+  if (PV.moved) return;                            // 拖动平移不算关闭
+  if (e.target.closest("#pvBar") || e.target.closest("#previewBox")) return;
+  pvClose();
+});
+window.addEventListener("keydown", e => {
+  if (pvHidden()) return;
+  if (e.key === "Escape") pvClose();
+  else if (e.key === "ArrowLeft") pvStep(-1);
+  else if (e.key === "ArrowRight") pvStep(1);
+  else if (e.key === "0") pvFit();
+  else if (e.key === "1") pvOne();
+});
+
+$("pvClose").onclick = pvClose;
+$("pvPrev").onclick = () => pvStep(-1);
+$("pvNext").onclick = () => pvStep(1);
+$("pvFit").onclick = pvFit;
+$("pvOne").onclick = pvOne;
+$("pvReplace").onclick = () => {
+  const inp = $("fileReplace");
+  inp.accept = PV.kind === "vid" ? "video/mp4,video/webm" : "image/jpeg,image/png,image/webp";
+  inp.value = "";
+  inp.click();
+};
+
+// ---- 拖入替换：外部文件（Files）或下方缩略图（自定义类型 x-h3ref） ----
+// 拖到页面其它区域时阻止默认行为，避免浏览器直接打开文件
+["dragover", "drop"].forEach(ev => window.addEventListener(ev, e => e.preventDefault()));
+
+const pvCanDrop = e => {
+  const t = e.dataTransfer && [...(e.dataTransfer.types || [])];
+  return !!t && (t.includes("Files") || t.includes("application/x-h3ref"));
+};
+let pvDropTimer = 0;
+$("previewMask").addEventListener("dragover", e => {
+  if (!pvCanDrop(e) || pvHidden()) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  $("previewMask").classList.add("dropping");
+  clearTimeout(pvDropTimer);
+  pvDropTimer = setTimeout(() => $("previewMask").classList.remove("dropping"), 200);
+});
+$("previewMask").addEventListener("drop", e => {
+  if (pvHidden()) return;
+  e.preventDefault();
+  e.stopPropagation();
+  clearTimeout(pvDropTimer);
+  $("previewMask").classList.remove("dropping");
+  const dt = e.dataTransfer;
+  const ref = dt.getData("application/x-h3ref");   // 来自缩略图："img:3" / "vid:0"
+  if (ref) {
+    const [k, i] = ref.split(":");
+    if (k !== PV.kind) setStatus("类型不匹配，无法替换", "error");
+    else replaceRefWith(PV.kind, PV.idx, +i);
+    return;
+  }
+  const files = [...(dt.files || [])];
+  if (!files.length) return;
+  const pickOne = PV.kind === "vid"
+    ? files.find(f => ACCEPT_VID.includes(sniffMime(f)))
+    : files.find(f => ACCEPT_IMG.includes(sniffMime(f)));
+  if (!pickOne) { setStatus(PV.kind === "vid" ? "请拖入 MP4/WebM 视频" : "请拖入 JPG/PNG/WEBP 图片", "error"); return; }
+  replaceRefFile(PV.kind, PV.idx, pickOne);
 });
 
 // ---------- 瀑布流布局：按卡片顺序分配到当前最短的列，保证从左到右、从上到下 ----------

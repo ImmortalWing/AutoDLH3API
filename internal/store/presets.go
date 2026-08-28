@@ -22,6 +22,7 @@ type PresetFile struct {
 	Name    string `json:"name"`
 	File    string `json:"file,omitempty"`     // presets/ 目录内的资产文件名（内容哈希命名）
 	Mime    string `json:"mime,omitempty"`     // 原始 MIME（从 File 还原 data_url 时用）
+	Slot    int    `json:"slot,omitempty"`     // 参考图的固定位置槽位号（从 1 开始；0=旧预设未记录）
 	DataURL string `json:"data_url,omitempty"` // 仅导入/导出/迁移瞬间存在；落盘前转成 File
 }
 

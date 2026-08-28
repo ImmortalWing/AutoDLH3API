@@ -6,6 +6,8 @@ settings.json
 presets.json
 prompts.json
 prompts/
+presets/
+.workbuddy/
 上下抖动.json
 
 # 生成结果与构建产物

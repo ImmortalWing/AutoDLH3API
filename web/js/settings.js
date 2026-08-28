@@ -41,5 +41,5 @@ async function saveConfig() {
     timeout_sec: +$("setTimeout").value || 0
   }));
   if (err) { setStatusSet("保存失败: " + err, "error"); return; }
-  setStatusSet("已保存：Token / 超时立即生效，并发数重启后生效", "ok");
+  setStatusSet("已保存：Token、超时与并发数均已立即生效", "ok");
 }

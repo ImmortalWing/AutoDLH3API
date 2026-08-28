@@ -120,8 +120,15 @@ type SubmitInput struct {
 
 // BuildParams 按工作流类型把统一输入映射为 API 请求参数
 func BuildParams(wf *Workflow, in *SubmitInput) (map[string]any, error) {
-	if len(in.Images) < wf.MinImages || len(in.Images) > wf.MaxImages {
-		return nil, fmt.Errorf("%s 需要 %d~%d 张参考图片，当前 %d 张", wf.Name, wf.MinImages, wf.MaxImages, len(in.Images))
+	// 固定位置模式下 Images 可能含空串占位（删除图片后原槽位留空），统计实际张数
+	nImg := 0
+	for _, img := range in.Images {
+		if img != "" {
+			nImg++
+		}
+	}
+	if nImg < wf.MinImages || nImg > wf.MaxImages {
+		return nil, fmt.Errorf("%s 需要 %d~%d 张参考图片，当前 %d 张", wf.Name, wf.MinImages, wf.MaxImages, nImg)
 	}
 	if len(in.Audios) < wf.MinAudio || len(in.Audios) > wf.MaxAudio {
 		return nil, fmt.Errorf("%s 需要 %d~%d 段参考音频，当前 %d 段", wf.Name, wf.MinAudio, wf.MaxAudio, len(in.Audios))
@@ -178,7 +185,11 @@ func BuildParams(wf *Workflow, in *SubmitInput) (map[string]any, error) {
 		p["first_frame"] = in.Images[0]
 		p["last_frame"] = in.Images[1]
 	case "multi", "multiaudio":
+		// 空串是固定位置模式留下的空洞：跳过但保留下标，使 ref_image_N 的 N 与界面上的位置编号一致
 		for i, img := range in.Images {
+			if img == "" {
+				continue
+			}
 			p[fmt.Sprintf("ref_image_%d", i)] = img
 		}
 		if wf.Kind == "multiaudio" {
