@@ -4,10 +4,12 @@
 function showTab(t) {
   $("tabGen").classList.toggle("active", t === "gen");
   $("tabPrompts").classList.toggle("active", t === "prompts");
+  $("tabMod").classList.toggle("active", t === "mod");
   $("tabHist").classList.toggle("active", t === "hist");
   $("tabSet").classList.toggle("active", t === "set");
   $("genPanel").classList.toggle("hidden", t !== "gen");
   $("promptsPanel").classList.toggle("hidden", t !== "prompts");
+  $("modPanel").classList.toggle("hidden", t !== "mod");
   $("historyPanel").classList.toggle("hidden", t !== "hist");
   $("settingsPanel").classList.toggle("hidden", t !== "set");
   if (t === "prompts") loadPromptLib();

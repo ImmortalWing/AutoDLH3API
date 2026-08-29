@@ -21,6 +21,9 @@ function updatePromptCount() {
   $("promptCount").textContent = `共 ${promptEl.value.length} 字`;
 }
 
+// 提示词框统一写入口：赋值 + 自适应高度 + 字数统计（各模块回填提示词共用）
+function setPrompt(v) { promptEl.value = v; autoGrow(promptEl); updatePromptCount(); }
+
 // ---------- 完成提示音（WebAudio，无外部音频文件） ----------
 // AudioContext 需用户交互后才能创建，首次点击页面时初始化
 let audioCtx = null;
@@ -61,22 +64,36 @@ function makeMediaEl(src) {
 
 function fileName(p) { return p.split(/[\\/]/).pop(); }
 
-// ---------- 放大预览（参考图 / 参考视频共用 #previewMask 遮罩） ----------
+// ---------- 放大预览（参考图 / 参考视频 / 生成结果共用 #previewMask 遮罩） ----------
 // 图片：滚轮缩放（以光标为锚点）、按住拖动平移、双击在 适应/1:1 间切换、← → 切张
 //      拖入图片文件或把下方缩略图拖到预览上 → 替换当前参考图（gen.js 落库）
 // 视频：另建 VPlayer 实例，与上传区的小播放器互不干扰；不做缩放
-const PV = { kind: "img", idx: -1, scale: 1, fit: 1, tx: 0, ty: 0, drag: null, moved: false };
-const pvList = () => (PV.kind === "vid" ? videos : images);
+// 结果浏览（pvOpenList）：生成结果/历史记录的图片只读放大，隐藏替换、禁止拖入
+const PV = { kind: "img", idx: -1, scale: 1, fit: 1, tx: 0, ty: 0, drag: null, moved: false,
+             items: null, viewOnly: false };
+const pvList = () => PV.items || (PV.kind === "vid" ? videos : images);
 const pvOpen = (kind, idx) => {
-  PV.kind = kind; PV.idx = idx;
+  PV.kind = kind; PV.idx = idx; PV.items = null; PV.viewOnly = false;
   pvReset();
   pvRender();
   $("previewMask").classList.remove("hidden");
 };
+// 只读结果浏览：items 为 {name, dataUrl} 图片列表（视频走播放器自身全屏，不进这里）
+function pvOpenList(items, idx) {
+  PV.items = items;
+  PV.viewOnly = true;
+  PV.kind = "img";
+  PV.idx = idx;
+  pvReset();
+  pvRender();
+  $("previewMask").classList.remove("hidden");
+}
 function pvClose() {
   $("previewMask").classList.add("hidden");
   $("previewBox").innerHTML = "";  // 销毁播放器，停止视频解码
   PV.drag = null;
+  PV.items = null;
+  PV.viewOnly = false;
 }
 const pvHidden = () => $("previewMask").classList.contains("hidden");
 
@@ -99,12 +116,17 @@ function pvRender() {
   const multi = list.length > 1;
   $("pvName").textContent = item.name || "";
   $("pvName").title = item.name || "";
-  // 固定位置模式下显示槽位号（图N），否则显示 当前/总数
-  $("pvIdx").textContent = PV.kind === "vid" ? "视频"
+  // 结果浏览模式始终显示 当前/总数；参考图在固定位置模式下显示槽位号（图N）
+  $("pvIdx").textContent = PV.viewOnly ? `${PV.idx + 1} / ${list.length}`
+    : PV.kind === "vid" ? "视频"
     : ($("fixPos").checked ? `图${item.slot || PV.idx + 1}` : `${PV.idx + 1} / ${list.length}`);
   $("pvPrev").disabled = !multi; $("pvNext").disabled = !multi;
-  $("pvDropKind").textContent = PV.kind === "vid" ? "参考视频" : "参考图";
-  $("pvReplace").title = PV.kind === "vid" ? "选择文件替换当前参考视频" : "选择文件替换当前参考图";
+  // 结果浏览模式：只读，隐藏"替换…"，不提示拖入替换
+  $("pvReplace").style.display = PV.viewOnly ? "none" : "";
+  if (!PV.viewOnly) {
+    $("pvDropKind").textContent = PV.kind === "vid" ? "参考视频" : "参考图";
+    $("pvReplace").title = PV.kind === "vid" ? "选择文件替换当前参考视频" : "选择文件替换当前参考图";
+  }
   // 视频不做缩放，隐藏相关控件
   ["pvFit", "pvOne", "pvZoom"].forEach(id => $(id).style.display = PV.kind === "vid" ? "none" : "");
   pvApply();
@@ -212,7 +234,7 @@ const pvCanDrop = e => {
 };
 let pvDropTimer = 0;
 $("previewMask").addEventListener("dragover", e => {
-  if (!pvCanDrop(e) || pvHidden()) return;
+  if (PV.viewOnly || !pvCanDrop(e) || pvHidden()) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = "copy";
   $("previewMask").classList.add("dropping");
@@ -220,7 +242,7 @@ $("previewMask").addEventListener("dragover", e => {
   pvDropTimer = setTimeout(() => $("previewMask").classList.remove("dropping"), 200);
 });
 $("previewMask").addEventListener("drop", e => {
-  if (pvHidden()) return;
+  if (PV.viewOnly || pvHidden()) return;
   e.preventDefault();
   e.stopPropagation();
   clearTimeout(pvDropTimer);

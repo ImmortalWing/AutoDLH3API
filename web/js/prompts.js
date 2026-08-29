@@ -48,30 +48,15 @@ function renderPromptLib() {
       `<div class="meta">${esc(e.created_at || "")}</div>`;
     card.appendChild(body);
 
-    const foot = document.createElement("div");
-    foot.style.cssText = "align-self:flex-end;display:flex;gap:12px";
+    const foot = cardFoot();
 
-    const use = document.createElement("button");
-    use.className = "hist-del";
-    use.textContent = "使用";
-    use.onclick = () => usePrompt(e);
-    foot.appendChild(use);
-
-    const edit = document.createElement("button");
-    edit.className = "hist-del";
-    edit.textContent = "编辑";
-    edit.onclick = () => openPromptEditor(e.id);
-    foot.appendChild(edit);
-
-    const del = document.createElement("button");
-    del.className = "hist-del";
-    del.textContent = "删除";
-    del.onclick = async () => {
-      if (!confirm(`删除提示词"${e.name}"？`)) return;
+    foot.appendChild(mkBtn("使用", () => usePrompt(e), "hist-del"));
+    foot.appendChild(mkBtn("编辑", () => openPromptEditor(e.id), "hist-del"));
+    foot.appendChild(mkBtn("删除", async () => {
+      if (!(await dlgConfirm(`删除提示词"${e.name}"？`, { danger: true }))) return;
       await window.goDeletePrompt(e.id);
       loadPromptLib();
-    };
-    foot.appendChild(del);
+    }, "hist-del"));
 
     card.appendChild(foot);
     grid._cards.push(card);
@@ -81,9 +66,7 @@ function renderPromptLib() {
 
 // 一键回填到生成页
 function usePrompt(e) {
-  $("prompt").value = e.content || "";
-  autoGrow($("prompt"));
-  updatePromptCount();
+  setPrompt(e.content || "");
   saveSettings();
   showTab("gen");
   setStatus(`已填入提示词：${e.name}`, "ok");
@@ -104,12 +87,8 @@ function openPromptEditor(id) {
 
 function closePromptEditor() { $("plibEditorMask").classList.add("hidden"); }
 
-$("plibEditorMask").addEventListener("click", e => {
-  if (e.target === $("plibEditorMask")) closePromptEditor();
-});
-$("plibPresetMask").addEventListener("click", e => {
-  if (e.target === $("plibPresetMask")) $("plibPresetMask").classList.add("hidden");
-});
+const plibEditor = wireModal("plibEditorMask", closePromptEditor);
+const plibPresetMask = wireModal("plibPresetMask", () => $("plibPresetMask").classList.add("hidden"));
 
 function renderPlibImgPreview() {
   const el = $("plibImgPreview");
@@ -195,7 +174,7 @@ async function saveHistoryAsPrompt(e) {
     image: "",
     media_file: okFile ? fileName(okFile) : ""
   }));
-  if (err) { alert("保存失败: " + err); return; }
+  if (err) { await dlgAlert("保存失败: " + err); return; }
   showTab("prompts");
   plibStatus("已从历史记录导入提示词", "ok");
 }

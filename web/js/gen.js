@@ -57,10 +57,8 @@ async function loadPlatform(pid) {
     : (CATALOG.some(w => w.id === d.default_wf) ? d.default_wf : CATALOG[0].id);
   selectWorkflow(defWf);
   // 恢复上次的提示词 / 时长 / 分辨率
-  if (st.prompt) $("prompt").value = st.prompt;
-  else if (d.params && d.params.prompt) $("prompt").value = d.params.prompt;
-  autoGrow($("prompt"));
-  updatePromptCount();
+  if (st.prompt) setPrompt(st.prompt);
+  else if (d.params && d.params.prompt) setPrompt(d.params.prompt);
   const w = wf();
   if (st.duration && w && w.kind !== "tts") {
     $("duration").value = Math.min(Math.max(st.duration, w.dur_min), w.dur_max);
@@ -608,7 +606,7 @@ async function submit() {
     videos: videos.map(f => f.dataUrl),
     seed
   };
-  if (!payload.prompt && w.kind !== "lipsync" && w.kind !== "vidref" && !confirm("提示词为空，仍要提交吗？")) return;
+  if (!payload.prompt && w.kind !== "lipsync" && w.kind !== "vidref" && !(await dlgConfirm("提示词为空，仍要提交吗？"))) return;
   btn.disabled = true;
   setStatus("提交中...");
   try {
@@ -681,11 +679,11 @@ function renderTasks(tasks) {
     const cb = d.querySelector(".tcancel:not(.tretry)");
     if (cb) cb.onclick = async e => {
       e.stopPropagation();
-      if (t.status === "QUEUED" || t.status === "RUNNING") {
-        let msg = `任务 #${t.id.replace(/^q/, "")} 未完成，确定要删除吗？`;
-        if (t.status === "RUNNING") msg += "\n（已提交到服务端的任务无法中断，删除后仍会在后台完成并写入历史）";
-        if (!confirm(msg)) return;
-      }
+        if (t.status === "QUEUED" || t.status === "RUNNING") {
+          let msg = `任务 #${t.id.replace(/^q/, "")} 未完成，确定要删除吗？`;
+          if (t.status === "RUNNING") msg += "\n（已提交到服务端的任务无法中断，删除后仍会在后台完成并写入历史）";
+          if (!(await dlgConfirm(msg, { title: "删除任务", danger: true }))) return;
+        }
       const err = await window.goDeleteTask(t.id);
       if (err) setStatus(err, "error");
     };
@@ -698,12 +696,26 @@ function renderTasks(tasks) {
   });
 }
 
-// 点击已完成任务：在下方预览区展示结果（复用历史记录的本地文件预览方式）
+// 点击已完成任务：在下方预览区展示结果；图片点击可放大浏览（←/→ 在本次结果的图片间切换）
 function previewTask(t) {
   const pv = $("preview");
   pv.innerHTML = "";
+  const imgs = [];
   (t.files || []).forEach(f => {
-    if (FILE_BASE) pv.appendChild(makeMediaEl(FILE_BASE + encodeURIComponent(fileName(f))));
+    const name = fileName(f);
+    let zoomIdx = -1;
+    if (FILE_BASE && /\.(png|jpg|jpeg|webp)$/i.test(name)) {
+      zoomIdx = imgs.length;
+      imgs.push({ name, dataUrl: FILE_BASE + encodeURIComponent(f) });
+    }
+    if (FILE_BASE) {
+      const el = makeMediaEl(FILE_BASE + encodeURIComponent(f));
+      if (zoomIdx >= 0) {
+        el.style.cursor = "zoom-in";
+        el.onclick = () => pvOpenList(imgs, zoomIdx);
+      }
+      pv.appendChild(el);
+    }
     const fd = document.createElement("div");
     fd.className = "file";
     fd.textContent = f;
@@ -856,9 +868,7 @@ async function applyPreset(p) {
     await loadPlatform(p.platform);
   }
   if (CATALOG.some(x => x.id === p.workflow_id)) selectWorkflow(p.workflow_id);
-  $("prompt").value = p.prompt || "";
-  autoGrow($("prompt"));
-  updatePromptCount();
+  setPrompt(p.prompt || "");
   const w = wf();
   if (w && w.kind !== "tts" && p.duration) {
     $("duration").value = Math.min(Math.max(p.duration, w.dur_min), w.dur_max);

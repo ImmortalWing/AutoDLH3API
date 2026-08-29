@@ -40,7 +40,16 @@ function buildHistCard(e) {
   if (/竖/.test(e.resolution || "")) media.classList.add("m-portrait");
   const okFile = (e.files || []).find(f => f);
   if (e.status === "SUCCESS" && okFile && FILE_BASE) {
-    media.appendChild(makeMediaEl(FILE_BASE + encodeURIComponent(fileName(okFile))));
+    const el = makeMediaEl(FILE_BASE + encodeURIComponent(fileName(okFile)));
+    // 图片点击放大浏览（可在该记录的多张结果间切换）；视频点击是播放/暂停，走播放器自身全屏
+    const imgs = (e.files || []).filter(Boolean)
+      .map(f => ({ name: fileName(f), dataUrl: FILE_BASE + encodeURIComponent(f) }))
+      .filter(f => /\.(png|jpg|jpeg|webp)$/i.test(f.name));
+    if (imgs.length && el.tagName === "IMG") {
+      el.style.cursor = "zoom-in";
+      el.onclick = () => pvOpenList(imgs, Math.max(0, imgs.findIndex(f => f.name === fileName(okFile))));
+    }
+    media.appendChild(el);
     watchMasonryMedia(media, $("histGrid"));
   } else {
     media.innerHTML = `<div class="fail">${e.status === "SUCCESS" ? "无文件" : "生成失败"}</div>`;
@@ -57,43 +66,27 @@ function buildHistCard(e) {
     (e.files || []).map(f => `<div class="hfile">${esc(f)}</div>`).join("");
   card.appendChild(body);
 
-  const foot = document.createElement("div");
-  foot.style.cssText = "align-self:flex-end;display:flex;gap:12px";
+  const foot = cardFoot();
 
   if ((e.prompt || "").trim()) {
-    const savep = document.createElement("button");
-    savep.className = "hist-del";
-    savep.textContent = "存为提示词";
-    savep.onclick = () => saveHistoryAsPrompt(e);
-    foot.appendChild(savep);
+    foot.appendChild(mkBtn("存为提示词", () => saveHistoryAsPrompt(e), "hist-del"));
   }
 
-  const again = document.createElement("button");
-  again.className = "hist-del";
-  again.textContent = "再次生成";
-  again.onclick = () => refillFromHistory(e);
-  foot.appendChild(again);
+  foot.appendChild(mkBtn("再次生成", () => refillFromHistory(e), "hist-del"));
 
   // 有生成文件时提供「打开目录」：定位到该条记录的文件在资源管理器中的位置
   if ((e.files || []).some(f => f)) {
-    const dir = document.createElement("button");
-    dir.className = "hist-del";
-    dir.textContent = "打开目录";
-    dir.onclick = async () => {
+    foot.appendChild(mkBtn("打开目录", async () => {
       const err = await window.goOpenHistoryDir(e.task_id);
       if (err) setStatus(err.startsWith("!") ? err.slice(1) : err, "error");
-    };
-    foot.appendChild(dir);
+    }, "hist-del"));
   }
 
-  const del = document.createElement("button");
-  del.className = "hist-del";
-  del.textContent = "删除记录";
-  del.onclick = async () => {
-    if (!confirm(`确定删除记录「${e.wf_name}」吗？`)) return;
+  foot.appendChild(mkBtn("删除记录", async () => {
+    if (!(await dlgConfirm(`确定删除记录「${e.wf_name}」吗？`, { title: "删除记录", danger: true }))) return;
     // 有生成文件时追问是否连文件一起删；取消 = 仅删记录，output 里的文件保留
     const delFiles = (e.files || []).some(f => f) &&
-      confirm("是否同时删除对应的生成文件？\n确定 = 记录和文件一起删除\n取消 = 仅删除记录，文件保留");
+      (await dlgConfirm("是否同时删除对应的生成文件？\n确定 = 记录和文件一起删除\n取消 = 仅删除记录，文件保留", { title: "删除记录", danger: true }));
     const err = await window.goDeleteHistory(e.task_id, !!delFiles);
     if (err) { setStatus(err.startsWith("!") ? err.slice(1) : err, "error"); return; }
     // 就地标记为已删除：不重新加载列表，避免瀑布流重新布局、滚动位置跳动。
@@ -102,8 +95,7 @@ function buildHistCard(e) {
     card.innerHTML = '<div class="hist-deleted">已删除</div>';
     histTotalCost -= e.cost || 0;
     $("histTotal").textContent = `累计消费 ¥${histTotalCost.toFixed(2)}`;
-  };
-  foot.appendChild(del);
+  }, "hist-del"));
 
   card.appendChild(foot);
   return card;
@@ -117,9 +109,7 @@ async function refillFromHistory(e) {
   } else if (CATALOG.some(w => w.id === e.workflow_id)) {
     selectWorkflow(e.workflow_id);
   }
-  $("prompt").value = e.prompt || "";
-  autoGrow($("prompt"));
-  updatePromptCount();
+  setPrompt(e.prompt || "");
   const w = wf();
   if (w && w.kind !== "tts" && e.duration) {
     $("duration").value = Math.min(Math.max(e.duration, w.dur_min), w.dur_max);

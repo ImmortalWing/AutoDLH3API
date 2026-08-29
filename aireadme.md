@@ -34,14 +34,14 @@ internal/
                  Bind(w) 分发三个 bind 文件（bind_config/bind_task/bind_data）、
                  serveStaticDirs、emit、LoadGUIConfig、embed default_config.json
   catalog/       工作流目录（Workflow、autodlWorkflows、SubmitInput、BuildParams）+ 平台注册表
-  store/         持久化 Store：history / presets / promptlib / settings + SanitizeFileName
+  store/         持久化 Store：history / presets / promptlib / settings / modpresets + SanitizeFileName
   task/          任务队列 Queue（不依赖 webview，EmitFunc/flash 回调注入）+ calcCost 费用估算
   win/           Win32 封装：FileDialog（打开/保存对话框）、FlashWindow（任务栏闪烁）
 web/
   web.go         embed 前端资源，HTML() 按 jsOrder 顺序替换 ui.html 的 <!--APP_JS--> 占位符
   ui.html        界面骨架：CSS 主题变量 + 4 个标签页（生成/提示词/历史/设置）
   player.js      独立视频播放器模块（IIFE，自注入 CSS），只暴露 window.VPlayer.create(src)
-  js/            前端 JS 模块，按 jsOrder 注入：player → util → gen → prompts → history → settings → main
+  js/            前端 JS 模块，按 jsOrder 注入：player → util → components → gen → prompts → history → settings → modgen → main
 ```
 
 ## 架构一图流
@@ -60,11 +60,13 @@ web/js (JS)  ──window.goXxx()──▶  internal/app bind_*.go  ──▶  s
 
 | 文件 | 职责 |
 |---|---|
-| `util.js` | 公共工具：`$`、`esc`、`setStatus`、`promptEl`/autoGrow、`beep`、`makeMediaEl`、`fileName`、瀑布流布局 |
+| `util.js` | 公共工具：`$`、`esc`、`setStatus`、`promptEl`/autoGrow/`setPrompt`、`beep`、`makeMediaEl`、`fileName`、瀑布流布局、放大预览（pvOpen/pvOpenList） |
+| `components.js` | 可复用 UI 组件工厂：`el`/`mkBtn`/`cardFoot` 按钮、`createPromptBox`/`bindPromptBox` 提示词文本框（标签+自适应高度+字数统计）、`wireModal` 弹层、`dlgAlert`/`dlgConfirm`/`dlgPrompt` 通用对话框（Promise 风格，替代原生 confirm/alert，danger 红按钮） |
 | `gen.js` | 生成页全部逻辑 + 全局状态变量（CATALOG/PLATFORM/FILE_BASE/PROMPTS_BASE/images/audios/videos）：平台/工作流/参考文件/提交/任务列表/预设 |
 | `prompts.js` | 提示词库页：列表/搜索/新建/编辑/效果图上传/从预设与历史导入 |
 | `history.js` | 历史记录页：瀑布流渲染、播放器挂载 |
 | `settings.js` | 设置页：主题切换（applyTheme/autoTheme）、Token/并发/超时/输出目录保存 |
+| `modgen.js` | 模块化生成页：按 MiniMax H3 提示词结构分模块撰写（主体定义/创作目标/保留分析/细节/镜头动作/声音/其他），每模块独立预设（modpresets.json），一键组装回填生成页提示词 |
 | `main.js` | 入口：标签页切换、初始化加载 |
 
 跨模块引用都是运行时函数调用，无顶层依赖，按 jsOrder 顺序注入即可。

@@ -42,6 +42,7 @@ type App struct {
 	Settings    *store.SettingsStore
 	Presets     *store.PresetStore
 	PromptLib   *store.PromptLibStore
+	ModPresets  *store.ModPresetStore
 	FileBase    string
 	PromptsBase string
 	PresetsBase string
@@ -55,6 +56,7 @@ func New(w webview.WebView, cfg *client.Config, cfgDir string) *App {
 	a.Settings = store.LoadSettings(cfgDir)
 	a.Presets = store.LoadPresets(cfgDir)
 	a.PromptLib = store.LoadPromptLib(cfgDir)
+	a.ModPresets = store.LoadModPresets(cfgDir)
 	a.FileBase, a.PromptsBase, a.PresetsBase = serveStaticDirs(cfg.OutDir, a.PromptLib.Dir(), a.Presets.Dir())
 	a.Queue = task.New(cfg, a.History,
 		func(name string, args ...any) { emit(w, name, args...) },

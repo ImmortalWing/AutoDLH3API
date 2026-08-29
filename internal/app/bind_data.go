@@ -17,7 +17,7 @@ import (
 )
 
 func (a *App) bindData(w webview.WebView) {
-	history, settings, presets, promptLib := a.History, a.Settings, a.Presets, a.PromptLib
+	history, settings, presets, promptLib, modPresets := a.History, a.Settings, a.Presets, a.PromptLib, a.ModPresets
 
 	// 保存界面设置（提示词、时长、分辨率、工作流、平台）
 	w.Bind("goSaveSettings", func(settingsJSON string) string {
@@ -186,6 +186,23 @@ func (a *App) bindData(w webview.WebView) {
 			return "!" + err.Error()
 		}
 		return name
+	})
+
+	// 模块预设（模块化生成页：按 模块名+预设名 存取内容片段）
+	w.Bind("goGetModPresets", func() string {
+		return modPresets.JSON()
+	})
+	w.Bind("goSaveModPreset", func(entryJSON string) string {
+		if err := modPresets.Save(entryJSON); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+	w.Bind("goDeleteModPreset", func(module, name string) string {
+		if modPresets.Delete(module, name) {
+			return ""
+		}
+		return "预设不存在"
 	})
 
 	// 从预设导入提示词：name 为空时导入全部；跳过提示词为空的预设，返回成功提示

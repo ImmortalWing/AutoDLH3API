@@ -14,10 +14,12 @@ var assets embed.FS
 var jsOrder = []string{
 	"player.js",
 	"js/util.js",
+	"js/components.js",
 	"js/gen.js",
 	"js/prompts.js",
 	"js/history.js",
 	"js/settings.js",
+	"js/modgen.js",
 	"js/main.js",
 }
 
