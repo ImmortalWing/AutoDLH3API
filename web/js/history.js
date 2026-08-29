@@ -74,6 +74,18 @@ function buildHistCard(e) {
   again.onclick = () => refillFromHistory(e);
   foot.appendChild(again);
 
+  // 有生成文件时提供「打开目录」：定位到该条记录的文件在资源管理器中的位置
+  if ((e.files || []).some(f => f)) {
+    const dir = document.createElement("button");
+    dir.className = "hist-del";
+    dir.textContent = "打开目录";
+    dir.onclick = async () => {
+      const err = await window.goOpenHistoryDir(e.task_id);
+      if (err) setStatus(err.startsWith("!") ? err.slice(1) : err, "error");
+    };
+    foot.appendChild(dir);
+  }
+
   const del = document.createElement("button");
   del.className = "hist-del";
   del.textContent = "删除记录";

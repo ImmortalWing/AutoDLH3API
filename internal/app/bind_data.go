@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -54,6 +55,37 @@ func (a *App) bindData(w webview.WebView) {
 			}
 		}
 		history.Delete(taskID)
+		return ""
+	})
+
+	// 打开历史条目所在的输出目录并选中其第一个生成文件；
+	// 文件已被移走时退化为直接打开输出目录。
+	// 仅允许处理位于输出目录内的文件，防止伪造的历史记录打开任意路径
+	w.Bind("goOpenHistoryDir", func(taskID string) string {
+		entry, ok := history.Get(taskID)
+		if !ok {
+			return "记录不存在"
+		}
+		base, err := filepath.Abs(a.Cfg.OutDir)
+		if err != nil {
+			return "!" + err.Error()
+		}
+		for _, f := range entry.Files {
+			fp, err := filepath.Abs(f)
+			if err != nil || !strings.HasPrefix(fp, base+string(filepath.Separator)) {
+				continue
+			}
+			if _, err := os.Stat(fp); err == nil {
+				// explorer /select, 需要绝对路径；返回码非 0 也算打开成功，故只 Start 不 Wait
+				if err := exec.Command("explorer", "/select,", fp).Start(); err != nil {
+					return "!" + err.Error()
+				}
+				return ""
+			}
+		}
+		if err := exec.Command("explorer", base).Start(); err != nil {
+			return "!" + err.Error()
+		}
 		return ""
 	})
 
