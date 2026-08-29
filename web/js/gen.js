@@ -377,6 +377,31 @@ $("fileReplace").addEventListener("change", e => {
   e.target.value = "";
 });
 
+// 拖放事件里是否带有外部文件（区别于缩略图之间的 x-h3ref 调序拖动）
+const hasFileDrag = e => {
+  const t = e.dataTransfer && [...(e.dataTransfer.types || [])];
+  return !!t && t.includes("Files");
+};
+
+// 拖文件到单个参考图缩略图上：用第一个合法图片覆盖该位置
+function dropReplaceImg(idx, files) {
+  const f = [...(files || [])].find(f => ACCEPT_IMG.includes(sniffMime(f)));
+  if (!f) { setStatus("请拖入 JPG/PNG/WEBP 图片", "error"); return; }
+  replaceRefFile("img", idx, f);
+}
+
+// 固定位置模式下拖文件到空槽位上：读取后占用该槽位
+function fillSlotWithFile(s, file) {
+  const r = new FileReader();
+  r.onload = ev => {
+    images.push({ name: file.name, dataUrl: ev.target.result, slot: s });
+    renderFiles();
+    setStatus(`已补充 图${s}：${file.name}`, "ok");
+  };
+  r.onerror = () => setStatus(`读取文件失败: ${file.name}`, "error");
+  r.readAsDataURL(file);
+}
+
 // 单张参考图缩略图；dispIdx 是界面上的显示序号（固定模式下即槽位号）
 function makeImgThumb(i, dispIdx, fixPos, drag) {
   const w = wf(), f = images[i];
@@ -396,12 +421,25 @@ function makeImgThumb(i, dispIdx, fixPos, drag) {
     e.dataTransfer.setData("application/x-h3ref", "img:" + i);
   };
   d.ondragover = e => {
-    if (fixPos) return;                 // 位置锁定：不接受任何放置，也就无法调序
+    if (hasFileDrag(e)) {               // 外部文件：任何模式都接受，松开即覆盖该图
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      d.classList.add("drag-over");
+      return;
+    }
+    if (fixPos) return;                 // 位置锁定：不接受调序放置，也就无法换位
     e.preventDefault();
     if (drag.idx >= 0 && drag.idx !== i) d.classList.add("drag-over");
   };
   d.ondragleave = () => d.classList.remove("drag-over");
   d.ondrop = e => {
+    if (hasFileDrag(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      d.classList.remove("drag-over");
+      dropReplaceImg(i, e.dataTransfer.files);
+      return;
+    }
     e.preventDefault();
     d.classList.remove("drag-over");
     if (fixPos || drag.idx < 0 || drag.idx === i) return;
@@ -421,6 +459,22 @@ function makeEmptySlot(s) {
   d.title = `图${s} 位置空缺，点击补一张图（关闭固定位置可重排）`;
   d.innerHTML = `<div class="pos">${s}</div><div class="ph">＋</div>`;
   d.onclick = () => { pendingSlot = s; $("fileImg").click(); };
+  // 也可以直接把图片文件拖到空位上补图
+  d.ondragover = e => {
+    if (!hasFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    d.classList.add("drag-over");
+  };
+  d.ondragleave = () => d.classList.remove("drag-over");
+  d.ondrop = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    d.classList.remove("drag-over");
+    const f = [...(e.dataTransfer.files || [])].find(f => ACCEPT_IMG.includes(sniffMime(f)));
+    if (!f) { setStatus("请拖入 JPG/PNG/WEBP 图片", "error"); return; }
+    fillSlotWithFile(s, f);
+  };
   return d;
 }
 
@@ -474,6 +528,22 @@ function renderFiles() {
     zoom.title = "放大预览";
     zoom.onclick = () => pvOpen("vid", i);
     d.appendChild(zoom);
+    // 拖视频文件到缩略图上直接覆盖该参考视频
+    d.ondragover = e => {
+      if (!hasFileDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      d.classList.add("drag-over");
+    };
+    d.ondragleave = () => d.classList.remove("drag-over");
+    d.ondrop = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      d.classList.remove("drag-over");
+      const f = [...(e.dataTransfer.files || [])].find(f => ACCEPT_VID.includes(sniffMime(f)));
+      if (!f) { setStatus("请拖入 MP4/WebM 视频", "error"); return; }
+      replaceRefFile("vid", i, f);
+    };
     vl.appendChild(d);
   });
   if (w) renderFormCounts(w);

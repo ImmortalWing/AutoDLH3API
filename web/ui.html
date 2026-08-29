@@ -108,10 +108,18 @@
   .preset-item:hover { background: var(--bg-hover); }
   .preset-item .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .preset-item .pmeta { font-size: 10.5px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .preset-item .pdel { color: var(--text-faint); cursor: pointer; flex-shrink: 0; padding: 0 3px; font-weight: 700; }
+  .preset-item .pdel {
+    color: var(--text-faint); cursor: pointer; flex-shrink: 0;
+    font-size: 14px; font-weight: 700; line-height: 1; padding: 4px 6px;
+  }
   .preset-item .pdel:hover { color: var(--err); }
-  .preset-item .psave { color: var(--accent); cursor: pointer; flex-shrink: 0; font-size: 11px; padding: 0 3px; }
-  .preset-item .psave:hover { text-decoration: underline; }
+  /* 更新预设：做成实体按钮加大点击区，避免误点到删除或整行加载 */
+  .preset-item .psave {
+    color: var(--accent); cursor: pointer; flex-shrink: 0;
+    background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 5px;
+    font-size: 12px; line-height: 1; padding: 5px 12px; white-space: nowrap;
+  }
+  .preset-item .psave:hover { background: var(--accent-bg); border-color: var(--accent); text-decoration: none; }
 
   .auto-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px; color: var(--text-dim); }
   .auto-row input { width: auto; }
@@ -140,7 +148,7 @@
     font-size: 11px; line-height: 18px; text-align: center; font-weight: 700;
   }
   .thumb[draggable="true"] { cursor: grab; }
-  .thumb.drag-over { outline: 2px dashed var(--accent); outline-offset: 2px; }
+  .thumb.drag-over, .vprev.drag-over { outline: 2px dashed var(--accent); outline-offset: 2px; }
   /* 固定位置模式下被删除留下的空槽位：点击可补图 */
   .thumb.empty {
     display: flex; align-items: center; justify-content: center;
