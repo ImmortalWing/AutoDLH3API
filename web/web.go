@@ -6,12 +6,13 @@ import (
 	"strings"
 )
 
-//go:embed ui.html player.js js
+//go:embed ui.html player.js js vendor
 var assets embed.FS
 
-// jsOrder JS 模块注入顺序：util 提供公共函数，player 是独立播放器模块，
-// main 含初始化入口必须最后；跨模块调用都发生在运行时（init 之后）
+// jsOrder JS 模块注入顺序：vendor 是第三方库（LeaferUI 全局），util 提供公共函数，
+// player 是独立播放器模块，main 含初始化入口必须最后；跨模块调用都发生在运行时（init 之后）
 var jsOrder = []string{
+	"vendor/leafer.min.js",
 	"player.js",
 	"js/util.js",
 	"js/components.js",
@@ -19,7 +20,8 @@ var jsOrder = []string{
 	"js/prompts.js",
 	"js/history.js",
 	"js/settings.js",
-	"js/modgen.js",
+	"js/ncanvas.js",
+	"js/assets.js",
 	"js/main.js",
 }
 

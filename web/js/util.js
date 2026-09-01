@@ -5,7 +5,12 @@ const $ = id => document.getElementById(id);
 const statusEl = $("status"), btn = $("btn");
 const promptEl = $("prompt");
 
-function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = cls || ""; }
+function setStatus(text, cls) {
+  statusEl.textContent = text; statusEl.className = cls || "";
+  // 节点画布页有自己的状态栏，两处同步显示
+  const cs = $("cvStatus");
+  if (cs) { cs.textContent = text; cs.className = "cv-status " + (cls || ""); }
+}
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -305,5 +310,5 @@ function watchMasonryMedia(mediaBox, grid) {
 let masonryResizeTimer = 0;
 window.addEventListener("resize", () => {
   clearTimeout(masonryResizeTimer);
-  masonryResizeTimer = setTimeout(() => { masonryLayout($("histGrid")); masonryLayout($("plibGrid")); }, 120);
+  masonryResizeTimer = setTimeout(() => { masonryLayout($("histGrid")); masonryLayout($("plibGrid")); masonryLayout($("assetsGrid")); }, 120);
 });

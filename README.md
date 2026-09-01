@@ -1,6 +1,6 @@
-# AutoDL 快速API 客户端
+# 灵绘台
 
-AutoDL ComfyUI API 的 Windows 桌面客户端，用于提交图/文/音频生视频任务。提供 **GUI**（WebView2）与 **CLI** 两种形态，共用同一套核心包。
+**灵绘台** 是 AutoDL ComfyUI API 的 Windows 桌面生成工作站，用于提交图/文/音频生视频任务。提供 **GUI**（WebView2）与 **CLI** 两种形态，共用同一套核心包。
 
 ## 功能特性
 
@@ -38,6 +38,9 @@ go build -o h3api.exe ./cmd/h3api-cli
 
 # 全部编译 + 检查 + 测试
 go build ./... && go vet ./... && go test ./...
+
+# 前端画布组装逻辑的单元测试（Node 无头，无需依赖）
+node --test tests/ncanvas.test.mjs
 ```
 
 ## 快速开始

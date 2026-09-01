@@ -63,7 +63,7 @@
   .col-right { width: 250px; flex-shrink: 0; }
 
   /* 工作流列表 */
-  #wflist {
+  .js-wflist {
     max-height: 230px; overflow-y: auto;
     border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel);
   }
@@ -82,12 +82,12 @@
   .wf-item.sel .idx { color: var(--accent-soft); }
 
   /* 拖放区与匹配按钮 */
-  #dropZone {
+  .drop-zone {
     margin-top: 12px; padding: 35px 13px; text-align: center;
     border: 1.5px dashed var(--border-strong); border-radius: 8px;
     color: var(--text-faint); font-size: 12.5px; transition: all .15s;
   }
-  #dropZone.over { border-color: var(--accent); background: var(--bg-accent-dim); color: var(--accent-text); }
+  .drop-zone.over { border-color: var(--accent); background: var(--bg-accent-dim); color: var(--accent-text); }
   .match-btn {
     width: 100%; margin-top: 8px; background: var(--bg-input); color: var(--accent);
     border: 1px solid var(--border-strong); border-radius: 6px; padding: 7px 0;
@@ -265,7 +265,7 @@
   /* 任务队列 */
   #queueBox { margin-top: 12px; }
   #queueBox label { margin-top: 0; }
-  #taskList {
+  .js-task-list {
     max-height: 220px; overflow-y: auto;
     border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel);
   }
@@ -298,9 +298,9 @@
   }
   .task-item .terr { margin-top: 3px; color: var(--err); font-size: 11.5px; word-break: break-all; }
   .task-item .tcost { flex-shrink: 0; font-size: 11px; color: var(--warn); }
-  #preview { margin-top: 10px; text-align: center; }
-  #preview .vpl, #preview img { max-width: 100%; max-height: 300px; border-radius: 6px; background: #000; }
-  #preview audio { width: 100%; }
+  #preview, #modPreview { margin-top: 10px; text-align: center; }
+  #preview .vpl, #preview img, #modPreview .vpl, #modPreview img { max-width: 100%; max-height: 300px; border-radius: 6px; background: #000; }
+  #preview audio, #modPreview audio { width: 100%; }
   .file { font-size: 12px; color: var(--text-dim); margin-top: 6px; user-select: text; }
 
   /* 历史记录 */
@@ -313,6 +313,18 @@
     background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
     overflow: hidden; display: flex; flex-direction: column;
   }
+  /* 资产库批量选择：卡片左上角勾选框 */
+  #assetsGrid .hist-card { position: relative; }
+  #assetsGrid .hist-card.sel { border-color: var(--accent); }
+  .card-sel {
+    position: absolute; top: 6px; left: 6px; z-index: 2;
+    width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer;
+  }
+  .asel-bar { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 12.5px; color: var(--text-dim); }
+  .asel-bar label { display: flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+  .asel-bar input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .asel-count { flex: 1; }
+  #assetBatchDelBtn:disabled { opacity: .45; cursor: default; }
   .hist-media { background: #000; display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 3; }
   /* 竖向媒体框：渲染时按分辨率/图片实际方向预设 .m-portrait（避免加载后跳动），player.js 也会给竖屏 .vpl 加 .portrait */
   .hist-media.m-portrait, .hist-media:has(.vpl.portrait) { aspect-ratio: 3 / 4; }
@@ -382,52 +394,268 @@
   .modal.dlg .mfoot { margin-top: 16px; }
   .modal.dlg .go { height: 32px; padding: 0 20px; font-size: 13px; }
 
-  /* 模块化生成页 */
-  #modPanel { max-width: 1280px; margin-top: 4px; }
   .mod-toolbar { display: flex; align-items: center; gap: 10px; }
   .mod-toolbar .mod-desc { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); line-height: 1.5; }
-  /* 两列网格：窄窗口自动退回单列；同行卡片等高，输入区撑满剩余高度 */
-  #modList {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-    gap: 10px; margin-top: 10px; align-items: stretch;
+  /* 悬停提示气泡（components.js initHoverTip，data-tip 委托） */
+  .app-tip {
+    position: fixed; z-index: 80; max-width: 460px; pointer-events: none;
+    background: var(--bg-panel); color: var(--text-2);
+    border: 1px solid var(--border-strong); border-radius: 6px;
+    padding: 8px 11px; font-size: 12px; line-height: 1.7;
+    box-shadow: 0 4px 16px rgba(0,0,0,.35); user-select: text; white-space: pre-wrap;
   }
-  .mod-card {
+  /* 分区小标题 */
+  .mod-sec-label { margin-top: 14px; font-size: 12.5px; color: var(--text-dim); }
+  /* 节点画布（LeaferJS 连线层 + DOM 节点层，transform 同步 pan/zoom） */
+  /* 顶部菜单栏 */
+  #cvMenuBar {
+    display: flex; align-items: center; gap: 4px; margin-top: 4px; padding: 4px 6px;
     background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
-    padding: 10px 12px; display: flex; flex-direction: column; min-width: 0;
   }
-  .mod-head { display: flex; align-items: center; gap: 8px; }
-  .mod-head .mtitle { font-weight: 600; font-size: 13.5px; color: var(--accent-text); cursor: help; }
-  .mod-head .men { font-size: 11px; color: var(--text-faint); }
-  .mod-head .mhint {
-    margin-left: auto; width: 16px; height: 16px; border-radius: 50%;
-    background: var(--bg-input); border: 1px solid var(--border);
-    color: var(--text-faint); font-size: 10.5px; line-height: 15px; text-align: center;
-    cursor: help; flex-shrink: 0;
+  .cv-menu-btn {
+    background: none; border: none; font-family: inherit; cursor: pointer;
+    color: var(--text-2); font-size: 12.5px; padding: 4px 12px; border-radius: 5px;
   }
-  .mod-card textarea { margin-top: 0; min-height: 150px; font-size: 13px; }
-  /* 输入框右侧的预设栏：名称+保存在上，预设标签列表在下 */
-  .mod-body { display: flex; gap: 10px; margin-top: 6px; align-items: stretch; flex: 1; min-height: 0; }
-  .mod-body textarea { flex: 1; min-width: 0; }
-  .mod-side { width: 200px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
-  .mod-save { display: flex; gap: 4px; }
-  .mod-save input { flex: 1; min-width: 0; padding: 4px 8px; font-size: 12px; }
-  .mod-save .add-btn { flex-shrink: 0; padding: 4px 10px; font-size: 12px; }
-  .mod-tabs {
-    flex: 1; min-height: 0; overflow-y: auto; max-height: 200px;
-    display: flex; flex-direction: column; gap: 4px;
+  .cv-menu-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .cv-zoom { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-dim); }
+  .cv-zoom button {
+    width: 24px; height: 22px; cursor: pointer; font-family: inherit;
+    background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; color: var(--text-2);
   }
-  .mod-tabs .mod-empty { font-size: 11.5px; color: var(--text-faint); text-align: center; padding: 8px 0; }
-  .mod-tab {
-    display: flex; align-items: center; gap: 4px; padding: 4px 8px; font-size: 12px;
-    cursor: pointer; background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px;
+  .cv-zoom button:hover { border-color: var(--accent); }
+  #ncZoomPct { min-width: 42px; text-align: center; }
+  /* 菜单栏中的多画布切换标签 */
+  #cvTabs { display: flex; gap: 4px; margin-left: 10px; overflow-x: auto; min-width: 0; }
+  .cv-tab {
+    flex-shrink: 0; padding: 3px 12px; font-size: 12px; cursor: pointer; user-select: none;
+    color: var(--text-dim); border: 1px solid var(--border); border-radius: 5px; background: var(--bg-input);
+    max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .mod-tab:hover { background: var(--bg-hover-2); }
-  .mod-tab.sel { border-color: var(--accent); background: var(--accent-bg); color: var(--accent-text); }
-  .mod-tab .mname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mod-tab .tupd { color: var(--accent); font-size: 11px; flex-shrink: 0; padding: 0 2px; }
-  .mod-tab .tupd:hover { text-decoration: underline; }
-  .mod-tab .tdel { color: var(--text-faint); font-weight: 700; flex-shrink: 0; padding: 0 2px; }
-  .mod-tab .tdel:hover { color: var(--err); }
+  .cv-tab:hover { border-color: var(--accent); }
+  .cv-tab.on { border-color: var(--accent); color: var(--accent-text); background: var(--accent-bg); }
+  .cv-tab-add { color: var(--text-faint); font-weight: 600; }
+  /* 左侧节点库 */
+  #cvMain { display: flex; gap: 8px; align-items: stretch; }
+  #cvMain #ncBox { flex: 1; min-width: 0; }
+  #cvLib {
+    width: 176px; flex-shrink: 0; margin-top: 8px; padding: 8px 10px; box-sizing: border-box;
+    height: 76vh; overflow-y: auto; overscroll-behavior: contain;
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .cv-lib-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+  .cv-lib-group { margin-top: 10px; font-size: 11px; color: var(--text-faint); }
+  .cv-lib-item {
+    margin-top: 5px; padding: 6px 10px; display: flex; align-items: center; gap: 6px;
+    font-size: 12.5px; color: var(--text-2); cursor: grab; user-select: none;
+    background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px;
+  }
+  .cv-lib-item:hover { border-color: var(--accent); }
+  .cv-lib-item:active { cursor: grabbing; }
+  .cv-lib-item .cv-lib-port { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+  .cv-lib-item .cv-lib-sub { margin-left: auto; font-size: 10px; color: var(--text-faint); }
+  .cv-lib-hint { margin-top: 12px; font-size: 10.5px; color: var(--text-faint); line-height: 1.6; }
+  #ncBox {
+    margin-top: 8px; height: 76vh; overflow: hidden; position: relative; cursor: grab;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input);
+    overscroll-behavior: contain;
+  }
+  #ncBox.panning { cursor: grabbing; }
+  #ncLf { position: absolute; inset: 0; }
+  #ncLf canvas { pointer-events: none; }
+  #ncWorld { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+  #ncGrid {
+    position: absolute; left: -8000px; top: -8000px; width: 24000px; height: 24000px;
+    background-image: radial-gradient(var(--border) 1.2px, transparent 1.2px);
+    background-size: 26px 26px; pointer-events: none;
+  }
+  .nc-node {
+    position: absolute; z-index: 2; width: 250px; box-sizing: border-box;
+    display: flex; flex-direction: column; gap: 5px; padding: 7px 9px;
+    background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: 8px;
+  }
+  .nc-node.dragging { opacity: .88; z-index: 4; }
+  .nc-node.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .nc-node.unlinked { opacity: .62; }
+  .nc-head { display: flex; align-items: center; gap: 6px; cursor: grab; user-select: none; }
+  .nc-head:active { cursor: grabbing; }
+  .nc-head input, .nc-head button, .nc-head select { cursor: auto; }
+  .nc-title { font-size: 12.5px; font-weight: 600; color: var(--accent-text); flex: 1; min-width: 0; }
+  .nc-node textarea { min-height: 58px; font-size: 12px; resize: none; }
+  .nc-ref { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-dim); }
+  .nc-ref select { flex: 1; min-width: 0; font-size: 11.5px; }
+  .nc-ref img { width: 34px; height: 34px; object-fit: cover; border-radius: 4px; background: #000; }
+  /* 人物节点的结构化输入字段 */
+  .nc-field { display: flex; align-items: center; gap: 6px; }
+  .nc-field .nc-flabel { flex-shrink: 0; width: 52px; font-size: 11px; color: var(--text-dim); }
+  .nc-field input { flex: 1; min-width: 0; font-size: 11.5px; padding: 3px 8px; }
+  .nc-field select { flex: 1; min-width: 0; font-size: 11.5px; }
+  /* 聚合节点（人物/主体定义）的整合预览 */
+  .nc-integ-label { font-size: 10.5px; color: var(--text-faint); margin-bottom: 2px; }
+  .nc-integ-prev { max-height: 120px; }
+  /* 端口：源节点右侧输出点 / 合并器与输出节点左侧每行输入点 */
+  .nc-port {
+    position: absolute; width: 13px; height: 13px; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--bg-panel);
+    cursor: crosshair; z-index: 3; box-sizing: border-box;
+  }
+  .nc-port:hover, .nc-port.nc-hot { box-shadow: 0 0 0 3px var(--accent); }
+  .nc-port.nc-cold { opacity: .25; }   /* 拖线时不兼容的端口淡出 */
+  .nc-out { right: -7px; top: 13px; }
+  .nc-port.nc-in { left: -7px; top: 50%; transform: translateY(-50%); }
+  /* 合并器 */
+  .nc-merger { width: 290px; }
+  .nc-mrow {
+    position: relative; display: flex; align-items: center; gap: 6px;
+    padding: 4px 0 4px 10px; border-top: 1px dashed var(--border);
+    font-size: 11.5px; color: var(--text-dim);
+  }
+  .nc-mrow .nc-pname { flex-shrink: 0; width: 52px; }
+  .nc-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; min-width: 0; }
+  .nc-chip {
+    display: inline-flex; align-items: center; gap: 2px; padding: 1px 5px;
+    background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px;
+    font-size: 11px; color: var(--text-2);
+  }
+  .nc-chip b { cursor: pointer; color: var(--text-faint); padding: 0 2px; font-weight: 400; }
+  .nc-chip b:hover { color: var(--err); }
+  .nc-chip i { cursor: pointer; color: var(--text-faint); font-style: normal; padding: 0 1px; }
+  .nc-chip i:hover { color: var(--accent); }
+  /* 输出节点 */
+  .nc-output { width: 330px; }
+  /* AutoDL API 节点 */
+  .nc-api { width: 290px; }
+  .nc-prev {
+    max-height: 200px; overflow-y: auto; overscroll-behavior: contain;
+    padding: 8px 10px; border-radius: 6px; background: var(--bg-input);
+    font-size: 11.5px; line-height: 1.6; color: var(--text-2);
+    white-space: pre-wrap; word-break: break-all; user-select: text;
+  }
+  .nc-prev.empty { color: var(--text-faint); }
+  .nc-ofoot { display: flex; align-items: center; gap: 8px; }
+  .nc-ofoot .nc-count { flex: 1; font-size: 10.5px; color: var(--text-faint); }
+  .nc-warn { font-size: 11px; color: var(--warn); line-height: 1.6; }
+  .nc-mv { padding: 1px 5px; }
+  .nc-rubber {
+    position: absolute; z-index: 5; pointer-events: none;
+    border: 1px dashed var(--accent); background: rgba(127,127,127,.15);
+  }
+  /* 右侧抽屉：提示词预设 + 资产库（纵向列表 + 搜索，可折叠） */
+  #cvDrawer {
+    width: 216px; flex-shrink: 0; margin-top: 8px; padding: 8px 10px; box-sizing: border-box;
+    height: 76vh; display: flex; flex-direction: column;
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .cv-dr-tabs { display: flex; gap: 4px; }
+  .cv-dr-tab {
+    flex: 1; text-align: center; padding: 4px 0; font-size: 12.5px; cursor: pointer; user-select: none;
+    color: var(--text-dim); border: 1px solid var(--border); border-radius: 5px; background: var(--bg-input);
+  }
+  .cv-dr-tab.on { border-color: var(--accent); color: var(--accent-text); background: var(--accent-bg); }
+  #cvDrSearch {
+    margin-top: 6px; width: 100%; box-sizing: border-box; padding: 5px 8px;
+    font-size: 12px; font-family: inherit; color: var(--text);
+    background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px;
+  }
+  #cvDrSearch:focus { border-color: var(--accent); outline: none; }
+  .cv-dr-kinds { display: flex; gap: 4px; margin-top: 6px; }
+  .cv-dr-kind {
+    flex: 1; text-align: center; padding: 2px 0; font-size: 11px; cursor: pointer; user-select: none;
+    color: var(--text-dim); border: 1px solid var(--border); border-radius: 4px;
+  }
+  .cv-dr-kind.on { border-color: var(--accent); color: var(--accent-text); }
+  #cvDrList { flex: 1; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
+  .cv-dr-item {
+    margin-bottom: 6px; padding: 6px 9px; cursor: grab; user-select: none;
+    background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px;
+    font-size: 12px; color: var(--text-2);
+  }
+  .cv-dr-item:hover { border-color: var(--accent); }
+  .cv-dr-item:active { cursor: grabbing; }
+  .cv-dr-item .cv-pname { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cv-dr-item .cv-pmod { font-size: 10px; color: var(--accent-soft); }
+  .cv-dr-asset { display: flex; align-items: center; gap: 8px; }
+  .cv-dr-thumb {
+    width: 40px; height: 40px; border-radius: 5px; background: #000; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; color: var(--text-faint); overflow: hidden;
+  }
+  .cv-dr-thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .cv-dr-ameta { flex: 1; min-width: 0; }
+  .cv-dr-aname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cv-dr-empty { font-size: 11.5px; color: var(--text-faint); padding: 8px 2px; line-height: 1.6; }
+  /* 预设按节点类型分组 */
+  .cv-dr-grp {
+    display: flex; align-items: center; gap: 5px; margin: 8px 0 5px; cursor: pointer; user-select: none;
+    font-size: 11px; color: var(--text-faint);
+  }
+  .cv-dr-grp:hover { color: var(--accent-text); }
+  .cv-dr-grp-arrow { width: 10px; flex-shrink: 0; }
+  .cv-dr-grp-name { flex: 1; min-width: 0; }
+  .cv-dr-grp-n { font-size: 10px; color: var(--text-faint); }
+  .cv-dr-hint { margin-top: 6px; font-size: 10.5px; color: var(--text-faint); line-height: 1.6; }
+  #cvDrawerToggle {
+    margin-top: 8px; flex-shrink: 0; width: 18px; height: 76vh; padding: 0; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel);
+    color: var(--text-faint); font-size: 10.5px; font-family: inherit;
+    writing-mode: vertical-rl; display: flex; align-items: center; justify-content: center;
+  }
+  #cvDrawerToggle:hover { border-color: var(--accent); color: var(--accent-text); }
+  .cv-status { margin-top: 8px; font-size: 12.5px; color: var(--text-dim); min-height: 16px; }
+  .cv-status.error { color: var(--err); }
+  .cv-status.ok { color: var(--ok); }
+
+  /* 自绘右键菜单 */
+  .ctx-menu {
+    position: fixed; z-index: 80; min-width: 150px; padding: 4px;
+    background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: 8px;
+    box-shadow: 0 6px 24px rgba(0,0,0,.35);
+  }
+  .ctx-item { padding: 6px 12px; font-size: 12.5px; color: var(--text-2); border-radius: 5px; cursor: pointer; user-select: none; }
+  .ctx-item:hover { background: var(--bg-hover); }
+  .ctx-item.danger { color: var(--err); }
+  .ctx-item.disabled { opacity: .4; cursor: default; }
+  .ctx-item.disabled:hover { background: none; }
+  .ctx-sep { height: 1px; margin: 4px 8px; background: var(--border); }
+
+  /* 资产库 */
+  #assetsPanel { margin-top: 4px; }
+  #assetDrop { margin-top: 10px; padding: 18px 13px; }
+  #assetStatus { margin-top: 6px; font-size: 12.5px; color: var(--text-dim); min-height: 16px; }
+  #assetStatus.error { color: var(--err); }
+  #assetStatus.ok { color: var(--ok); }
+  .hist-body .akind {
+    display: inline-block; font-size: 10.5px; color: var(--accent-soft);
+    border: 1px solid var(--border-strong); border-radius: 4px; padding: 0 5px; margin-left: 6px;
+  }
+  /* 资产选择弹层网格 */
+  .ap-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 10px; margin-top: 10px; max-height: 55vh; overflow-y: auto;
+    overscroll-behavior: contain;   /* 滚到顶/底不串给外层弹层或页面 */
+  }
+  .ap-item {
+    cursor: pointer; background: var(--bg-input); border: 1px solid var(--border);
+    border-radius: 8px; overflow: hidden; display: flex; flex-direction: column;
+    position: relative;
+    /* 跳过屏外项的布局/绘制，配合缩略图懒加载保证拖滚动条不卡 */
+    content-visibility: auto; contain-intrinsic-size: auto 128px;
+  }
+  .ap-item:hover { border-color: var(--accent); background: var(--bg-hover); }
+  .ap-item.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .ap-thumb {
+    height: 90px; background: #000; display: flex; align-items: center; justify-content: center;
+    font-size: 30px; color: var(--text-faint);
+  }
+  /* contain 完整显示人物全身（cover 会把竖图的头/脚裁掉） */
+  .ap-thumb img { width: 100%; height: 100%; object-fit: contain; }
+  .ap-name {
+    padding: 5px 8px; font-size: 11.5px; color: var(--text-2);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ap-empty { grid-column: 1 / -1; color: var(--text-faint); font-size: 13px; padding: 30px; text-align: center; }
+  .ap-status { margin-top: 6px; font-size: 12.5px; color: var(--text-dim); min-height: 16px; }
+  .ap-status.error { color: var(--err); }
+  .ap-status.ok { color: var(--ok); }
 
   /* 弹层 */
   .modal-mask {
@@ -438,6 +666,7 @@
   .modal {
     background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px;
     padding: 16px; width: 520px; max-width: 92vw; max-height: 86vh; overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .modal .mfoot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
   #plibEditorMask .modal { width: 720px; }
@@ -453,15 +682,28 @@
 </head>
 <body>
   <div class="top-bar">
-    <img class="logo" alt="" src="data:image/png;base64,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">
-    <h1>AutoDL <span>快速API</span> 客户端</h1>
+    <svg class="logo" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="logoBg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#6366F1"/><stop offset="1" stop-color="#22D3EE"/>
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="44" height="44" rx="11" fill="url(#logoBg)"/>
+      <path d="M17 16.5 Q24 16.5 30 21.5" stroke="rgba(255,255,255,.86)" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+      <path d="M17 31.5 Q24 31.5 30 26.5" stroke="rgba(255,255,255,.86)" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+      <rect x="9" y="12" width="9" height="9" rx="2.5" fill="#fff"/>
+      <rect x="9" y="27" width="9" height="9" rx="2.5" fill="#fff"/>
+      <rect x="30" y="18.5" width="10" height="11" rx="2.5" fill="#fff"/>
+    </svg>
+    <h1>灵绘<span>台</span></h1>
     <div class="platform">
       平台 <select id="platform" onchange="onPlatformChange()"></select>
     </div>
     <div class="tabs">
       <div class="tab active" id="tabGen" onclick="showTab('gen')">生成</div>
+      <div class="tab" id="tabCv" onclick="showTab('cv')">节点画布</div>
       <div class="tab" id="tabPrompts" onclick="showTab('prompts')">提示词</div>
-      <div class="tab" id="tabMod" onclick="showTab('mod')">模块生成</div>
+      <div class="tab" id="tabAssets" onclick="showTab('assets')">资产库</div>
       <div class="tab" id="tabHist" onclick="showTab('hist')">历史记录</div>
       <div class="tab" id="tabSet" onclick="showTab('set')">设置</div>
     </div>
@@ -479,7 +721,7 @@
 
     <div class="row" id="durResRow">
       <div id="durBox">
-        <label id="durLabel" for="duration">时长（秒）</label>
+        <label id="durLabel" class="js-dur-label" for="duration">时长（秒）</label>
         <input id="duration" type="number" min="1" value="5">
       </div>
       <div id="resBox">
@@ -493,14 +735,17 @@
       <input id="seed" type="number" step="1" placeholder="留空则随机">
     </div>
 
-    <div id="dropZone">拖放文件到此处 — 自动识别图片 / 音频（MP4 视频将作为音频；动作迁移工作流下作为参考视频）</div>
+    <div id="dropZone" class="drop-zone">拖放文件到此处 — 自动识别图片 / 音频（MP4 视频将作为音频；动作迁移工作流下作为参考视频）</div>
 
     <div id="imgBox">
       <div class="file-head">
-        <label id="imgLabel">参考图片</label>
-        <button class="add-btn" onclick="pick('img')">+ 添加图片</button>
+        <label id="imgLabel" class="js-img-label">参考图片</label>
+        <div style="display:flex;gap:6px">
+          <button class="add-btn" onclick="pick('img')">+ 添加图片</button>
+          <button class="add-btn" onclick="openAssetPicker('img')">资产库</button>
+        </div>
       </div>
-      <div class="thumbs" id="imgList"></div>
+      <div class="thumbs js-img-list" id="imgList"></div>
       <label class="fixpos-row" title="开启后参考图位置锁定，不可拖动调整顺序；提示词按 图1、图2… 对应图片位置。删除某张图后该位置留空（可点空位补图），关闭本开关则按当前顺序重新连续编号">
         <input type="checkbox" id="fixPos"> 固定位置
       </label>
@@ -508,21 +753,27 @@
 
     <div id="audBox">
       <div class="file-head">
-        <label id="audLabel">参考音频</label>
-        <button class="add-btn" onclick="pick('aud')">+ 添加音频</button>
+        <label id="audLabel" class="js-aud-label">参考音频</label>
+        <div style="display:flex;gap:6px">
+          <button class="add-btn" onclick="pick('aud')">+ 添加音频</button>
+          <button class="add-btn" onclick="openAssetPicker('aud')">资产库</button>
+        </div>
       </div>
-      <div class="thumbs" id="audList"></div>
+      <div class="thumbs js-aud-list" id="audList"></div>
     </div>
 
     <div id="vidBox" class="hidden">
       <div class="file-head">
-        <label id="vidLabel">参考视频</label>
-        <button class="add-btn" onclick="pick('vid')">+ 添加视频</button>
+        <label id="vidLabel" class="js-vid-label">参考视频</label>
+        <div style="display:flex;gap:6px">
+          <button class="add-btn" onclick="pick('vid')">+ 添加视频</button>
+          <button class="add-btn" onclick="openAssetPicker('vid')">资产库</button>
+        </div>
       </div>
-      <div class="thumbs" id="vidList"></div>
+      <div class="thumbs js-vid-list" id="vidList"></div>
     </div>
 
-    <div id="queueBox" class="hidden">
+    <div id="queueBox" class="js-queue-box hidden">
       <div class="file-head">
         <label style="margin:0">任务队列</label>
         <div style="display:flex;gap:6px">
@@ -530,7 +781,7 @@
           <button class="add-btn" onclick="clearAllTasks()">清除全部</button>
         </div>
       </div>
-      <div id="taskList"></div>
+      <div id="taskList" class="js-task-list"></div>
     </div>
 
     <div id="preview"></div>
@@ -543,7 +794,7 @@
 
     <div class="col-right">
     <label>工作流</label>
-    <div id="wflist"></div>
+    <div id="wflist" class="js-wflist"></div>
     <button class="match-btn" onclick="matchNow()">⚡ 自动匹配工作流</button>
     <div class="auto-row"><span id="autoInfo"></span></div>
 
@@ -575,16 +826,65 @@
     <div class="hist-grid" id="plibGrid"></div>
   </div>
 
-  <!-- ========== 模块化生成面板 ========== -->
-  <div id="modPanel" class="hidden">
-    <div class="mod-toolbar">
-      <span class="mod-desc">按 <a href="https://minimaxh3.studio/zh/guide/minimax-h3" target="_blank" style="color:var(--accent)">MiniMax H3 提示词结构</a>分模块撰写，悬停模块名查看写作要点；每个模块可单独保存预设，写完点「组装提示词」回填生成页</span>
-      <div style="display:flex;gap:6px;flex-shrink:0">
-        <button class="add-btn" onclick="assembleModPrompt()">组装提示词 →</button>
-        <button class="add-btn" onclick="clearModModules()">清空全部</button>
-      </div>
+  <!-- ========== 资产库面板 ========== -->
+  <div id="assetsPanel" class="hidden">
+    <div class="plib-toolbar">
+      <input id="assetFilter" placeholder="搜索资产…" oninput="renderAssets()">
+      <select id="assetKindFilter" style="width:auto;flex-shrink:0" onchange="renderAssets()">
+        <option value="">全部类型</option>
+        <option value="img">图片</option>
+        <option value="aud">音频</option>
+        <option value="vid">视频</option>
+      </select>
+      <button class="add-btn" onclick="pickAssetFiles()">+ 添加文件</button>
     </div>
-    <div id="modList"></div>
+    <div class="asel-bar">
+      <label><input type="checkbox" id="assetSelAll" onchange="assetToggleSelectAll(this.checked)"> 全选</label>
+      <span id="assetSelCount" class="asel-count"></span>
+      <button class="add-btn" id="assetBatchDelBtn" onclick="deleteSelectedAssets()" disabled>删除所选</button>
+    </div>
+    <div id="assetDrop" class="drop-zone">拖放文件到此处加入资产库 — 图片 / 音频 / 视频，相同内容自动去重</div>
+    <div id="assetStatus"></div>
+    <div class="hist-grid" id="assetsGrid"></div>
+  </div>
+
+  <!-- ========== 节点画布面板（LeaferJS 无限画布：顶部菜单栏 + 左侧节点库） ========== -->
+  <div id="cvPanel" class="hidden">
+    <div id="cvMenuBar">
+      <button class="cv-menu-btn" onclick="cvMenuFile(event)">文件</button>
+      <button class="cv-menu-btn" onclick="cvMenuEdit(event)">编辑</button>
+      <button class="cv-menu-btn" onclick="cvMenuView(event)">视图</button>
+      <div id="cvTabs"></div>
+      <span class="cv-zoom">
+        <button onclick="ncZoomStep(-1)" title="缩小">−</button>
+        <span id="ncZoomPct">100%</span>
+        <button onclick="ncZoomStep(1)" title="放大">＋</button>
+      </span>
+    </div>
+    <div id="cvMain">
+      <div id="cvLib"></div>
+      <div id="ncBox">
+        <div id="ncLf"></div>
+        <div id="ncWorld"><div id="ncGrid"></div></div>
+      </div>
+      <div id="cvDrawer" class="hidden">
+        <div class="cv-dr-tabs">
+          <span class="cv-dr-tab on" id="cvDrTabPreset">提示词预设</span>
+          <span class="cv-dr-tab" id="cvDrTabAsset">资产库</span>
+        </div>
+        <input id="cvDrSearch" type="text" placeholder="搜索名称 / 内容…">
+        <div class="cv-dr-kinds" id="cvDrKind" style="display:none">
+          <span class="cv-dr-kind on" data-kind="">全部</span>
+          <span class="cv-dr-kind" data-kind="img">图片</span>
+          <span class="cv-dr-kind" data-kind="aud">音频</span>
+          <span class="cv-dr-kind" data-kind="vid">视频</span>
+        </div>
+        <div id="cvDrList"></div>
+        <div class="cv-dr-hint">点击加到视口中心 · 拖上画布定点放置；节点右键可"存为预设"</div>
+      </div>
+      <button id="cvDrawerToggle" title="展开预设 / 资产库">◀ 预设·资产</button>
+    </div>
+    <div id="cvStatus" class="cv-status">就绪</div>
   </div>
 
   <!-- ========== 历史记录面板 ========== -->
@@ -623,6 +923,7 @@
   <input type="file" id="fileImg" class="hidden" multiple accept="image/jpeg,image/png,image/webp">
   <input type="file" id="fileAud" class="hidden" multiple accept="audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/flac,video/mp4,video/webm">
   <input type="file" id="fileVid" class="hidden" accept="video/mp4,video/webm">
+  <input type="file" id="fileAsset" class="hidden" multiple accept="image/jpeg,image/png,image/webp,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/flac,video/mp4,video/webm">
 
   <!-- ========== 参考图/视频放大预览 ========== -->
   <div id="previewMask" class="modal-mask pv-mask hidden">
@@ -676,6 +977,30 @@
       <div id="plibPresetList" style="margin-top:10px;max-height:50vh;overflow-y:auto"></div>
       <div class="mfoot">
         <button class="add-btn" onclick="$('plibPresetMask').classList.add('hidden')">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 从资产库选择参考文件弹层 ========== -->
+  <div id="assetPickerMask" class="modal-mask hidden">
+    <div class="modal" style="width:760px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <b id="assetPickerTitle">从资产库选择</b>
+        <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
+          <select id="assetPickerKind" style="width:auto" onchange="renderAssetPicker()">
+            <option value="img">图片</option>
+            <option value="aud">音频</option>
+            <option value="vid">视频</option>
+          </select>
+          <button class="add-btn" onclick="pickAssetFiles(true)">上传新文件</button>
+        </div>
+      </div>
+      <input id="assetPickerFilter" placeholder="搜索资产…" style="margin-top:8px" oninput="renderAssetPicker()">
+      <div id="apStatus" class="ap-status"></div>
+      <div id="assetPickerGrid" class="ap-grid"></div>
+      <div class="mfoot">
+        <button class="add-btn" id="apInsertBtn" onclick="insertSelectedAssets()" disabled>插入所选</button>
+        <button class="add-btn" onclick="closeAssetPicker()">关闭</button>
       </div>
     </div>
   </div>

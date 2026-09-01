@@ -88,6 +88,58 @@ func (s *ModPresetStore) JSON() string {
 	return string(b)
 }
 
+// Export 返回 {"entries":[...]} 格式，用于导出到文件
+func (s *ModPresetStore) Export() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.MarshalIndent(map[string]any{"entries": s.Entries}, "", "  ")
+	return b
+}
+
+// Import 解析模块预设文件并合并进现有预设，兼容 {"entries":[...]} 与纯数组两种格式；
+// 逐条校验 module/name 非空，按 模块+名称 覆盖合并。返回导入条数与合并后总条数
+func (s *ModPresetStore) Import(b []byte) (int, int, error) {
+	var list []ModPresetEntry
+	var wrapper struct {
+		Entries []ModPresetEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(b, &wrapper); err == nil && wrapper.Entries != nil {
+		list = wrapper.Entries
+	} else if err := json.Unmarshal(b, &list); err != nil {
+		return 0, 0, fmt.Errorf("无法解析模块预设文件: %v", err)
+	}
+	for _, e := range list {
+		if strings.TrimSpace(e.Module) == "" || strings.TrimSpace(e.Name) == "" {
+			return 0, 0, fmt.Errorf("文件中存在模块名或名称为空的预设")
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().Format("2006-01-02 15:04:05")
+	// 逆序逐条前插，使文件内的排列顺序保留在列表顶部
+	for i := len(list) - 1; i >= 0; i-- {
+		e := list[i]
+		if e.CreatedAt == "" {
+			e.CreatedAt = now
+		}
+		replaced := false
+		for j, old := range s.Entries {
+			if old.Module == e.Module && old.Name == e.Name {
+				s.Entries[j] = e
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			s.Entries = append([]ModPresetEntry{e}, s.Entries...)
+		}
+	}
+	if err := s.saveLocked(); err != nil {
+		return 0, 0, err
+	}
+	return len(list), len(s.Entries), nil
+}
+
 func (s *ModPresetStore) saveLocked() error {
 	b, _ := json.MarshalIndent(map[string]any{"entries": s.Entries}, "", "  ")
 	return WriteFileAtomic(s.path, b, 0o644)
