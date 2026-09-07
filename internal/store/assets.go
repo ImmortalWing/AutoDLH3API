@@ -7,11 +7,17 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	_ "golang.org/x/image/webp"
 )
 
 // 资产类型：img 图片 / aud 音频 / vid 视频
@@ -27,6 +33,8 @@ type AssetEntry struct {
 	Kind      string `json:"kind"`               // img / aud / vid
 	File      string `json:"file"`               // assets/ 目录内的文件名（内容哈希命名）
 	Mime      string `json:"mime"`               // 原始 MIME（还原 data_url / 判定类型用）
+	W         int    `json:"w,omitempty"`        // 图片宽（像素）；前端按真实比例预留瀑布流卡片高度，避免加载后重排
+	H         int    `json:"h,omitempty"`        // 图片高
 	CreatedAt string `json:"created_at"`
 	DataURL   string `json:"data_url,omitempty"` // 仅保存瞬间存在；落盘前转成 File
 }
@@ -51,7 +59,41 @@ func LoadAssets(cfgDir string) *AssetStore {
 			return s
 		}
 	}
+	s.backfillDims()
 	return s
+}
+
+// backfillDims 给缺少宽高的历史图片资产补记尺寸（旧版数据没有 w/h），一次性回写
+func (s *AssetStore) backfillDims() {
+	dirty := false
+	for i := range s.Assets {
+		e := &s.Assets[i]
+		if e.Kind != AssetImg || e.W != 0 || e.H != 0 || e.File == "" {
+			continue
+		}
+		w, h := imageDims(filepath.Join(s.dir, e.File))
+		if w > 0 && h > 0 {
+			e.W, e.H = w, h
+			dirty = true
+		}
+	}
+	if dirty {
+		_ = s.saveLocked()
+	}
+}
+
+// imageDims 读取图片文件的像素尺寸；不支持/损坏的格式返回 0,0（前端回落默认比例）
+func imageDims(path string) (int, int) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0
+	}
+	defer f.Close()
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
 }
 
 // Dir 返回资产文件目录（供本地静态服务挂载）
@@ -111,6 +153,9 @@ func (s *AssetStore) Save(entryJSON string) error {
 		return fmt.Errorf("无法识别的资产类型: %s", e.Mime)
 	}
 	e.Kind = kindFromMime(e.Mime)
+	if e.Kind == AssetImg && (e.W == 0 || e.H == 0) {
+		e.W, e.H = imageDims(filepath.Join(s.dir, e.File))
+	}
 	if e.CreatedAt == "" {
 		e.CreatedAt = time.Now().Format("2006-01-02 15:04:05")
 	}

@@ -51,6 +51,7 @@ async function loadPlatform(pid) {
   PROMPTS_BASE = d.prompts_base || "";
   PRESETS_BASE = d.presets_base || "";
   ASSETS_BASE = d.assets_base || "";
+  ncOutVidRefreshAll();   // FILE_BASE 就绪后刷新输出视频节点（画布恢复可能早于本函数执行）
   images = []; audios = []; videos = [];
   const st = d.settings || {};
   // 工作流：优先恢复上次使用的
@@ -621,18 +622,21 @@ function refImageUrls() {
   return out;
 }
 
-// 已组装好 payload 的提交出口：生成页 submit() 与画布 API 节点共用
+// 已组装好 payload 的提交出口：生成页 submit() 与画布 API 节点共用；返回是否提交成功
 async function submitPayload(payload, btnEl) {
   const goBtn = btnEl || btn;
   goBtn.disabled = true;
   setStatus("提交中...");
+  let ok = false;
   try {
     const err = await window.goSubmit(JSON.stringify(payload));
     if (err) setStatus(err, "error");
+    else ok = true;
   } catch (e) {
     setStatus("调用失败: " + e, "error");
   }
   goBtn.disabled = false;
+  return ok;
 }
 
 // promptOverride：模块生成页直接传入组装好的提示词提交；省略时用生成页提示词框。
@@ -689,6 +693,7 @@ window.onTasks = tasks => {
       beep(t.status === "SUCCESS" ? 880 : 220);
       if (t.status === "SUCCESS") setStatus(`${t.id} 完成，已保存 ${(t.files || []).length} 个文件`, "ok");
       else setStatus(`${t.id} 失败: ${t.error}`, "error");
+      ncApiTaskDone(t);   // 画布 API 节点提交的任务：把结果更新到连着的输出视频节点（无 src 时内部直接返回）
       if (!$("historyPanel").classList.contains("hidden")) loadHistory();
     }
   }

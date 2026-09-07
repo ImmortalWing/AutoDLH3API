@@ -3,6 +3,7 @@ rem Build single-file exe into dist\ with external config at dist\config\config.
 rem Config is NOT embedded into the exe (keeps token out of the binary);
 rem the exe reads <exeDir>\config\config.json at startup, falling back to embedded default template.
 rem Dependencies: Go, Python (used to normalize out_dir to relative path).
+rem NOTE: keep this file ASCII-only; UTF-8/GBK comments break cmd parsing.
 setlocal
 cd /d %~dp0
 

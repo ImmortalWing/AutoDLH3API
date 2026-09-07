@@ -484,6 +484,22 @@
   .nc-ref { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-dim); }
   .nc-ref select { flex: 1; min-width: 0; font-size: 11.5px; }
   .nc-ref img { width: 34px; height: 34px; object-fit: cover; border-radius: 4px; background: #000; }
+  /* 媒体输入节点（参考图/音频/视频）与 API 节点的媒体输入口 */
+  .nc-media-prev { display: flex; align-items: center; gap: 6px; min-height: 20px; }
+  .nc-media-prev img, .nc-media-prev video { width: 46px; height: 46px; object-fit: cover; border-radius: 4px; background: #000; flex-shrink: 0; }
+  .nc-media-ico { font-size: 22px; flex-shrink: 0; }
+  .nc-media-name { font-size: 11px; color: var(--text-dim); word-break: break-all; }
+  .nc-media-empty { font-size: 11px; color: var(--text-faint); }
+  .nc-media-add { display: flex; gap: 6px; }
+  .nc-media-add button { flex: 1; }
+  .nc-media-info { flex: 1; min-width: 0; font-size: 10.5px; color: var(--text-dim); word-break: break-all; }
+  .nc-media-info.empty { color: var(--text-faint); }
+  /* 输出视频节点：媒体自适应节点宽度 */
+  .nc-ov-media .vpl, .nc-ov-media video, .nc-ov-media img { max-width: 100%; border-radius: 6px; background: #000; }
+  .nc-ov-media video { display: block; }
+  .nc-ov-empty { color: var(--text-faint); font-size: 12px; padding: 14px 8px; text-align: center; border: 1px dashed var(--border); border-radius: 6px; }
+  .nc-ov-empty.err { color: var(--err); }
+  .nc-ov-cap { margin-top: 4px; font-size: 10.5px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* 人物节点的结构化输入字段 */
   .nc-field { display: flex; align-items: center; gap: 6px; }
   .nc-field .nc-flabel { flex-shrink: 0; width: 52px; font-size: 11px; color: var(--text-dim); }
@@ -500,6 +516,9 @@
   }
   .nc-port:hover, .nc-port.nc-hot { box-shadow: 0 0 0 3px var(--accent); }
   .nc-port.nc-cold { opacity: .25; }   /* 拖线时不兼容的端口淡出 */
+  /* 拖线磁吸：半径内即将吸附的端口放大高亮 */
+  .nc-port { transition: box-shadow .1s ease, transform .1s ease; }
+  .nc-port.nc-in.nc-magnet { box-shadow: 0 0 0 4px var(--ok); transform: translateY(-50%) scale(1.35); }
   .nc-out { right: -7px; top: 13px; }
   .nc-port.nc-in { left: -7px; top: 50%; transform: translateY(-50%); }
   /* 合并器 */
@@ -524,6 +543,9 @@
   .nc-output { width: 330px; }
   /* AutoDL API 节点 */
   .nc-api { width: 290px; }
+  /* API 节点的时长/分辨率行与预览区：作为左侧连线输入口的定位锚点 */
+  .nc-api .nc-field { position: relative; padding-left: 10px; }
+  .nc-prevwrap { position: relative; }
   .nc-prev {
     max-height: 200px; overflow-y: auto; overscroll-behavior: contain;
     padding: 8px 10px; border-radius: 6px; background: var(--bg-input);
@@ -593,13 +615,13 @@
   .cv-dr-grp-name { flex: 1; min-width: 0; }
   .cv-dr-grp-n { font-size: 10px; color: var(--text-faint); }
   .cv-dr-hint { margin-top: 6px; font-size: 10.5px; color: var(--text-faint); line-height: 1.6; }
-  #cvDrawerToggle {
+  #cvLibToggle, #cvDrawerToggle {
     margin-top: 8px; flex-shrink: 0; width: 18px; height: 76vh; padding: 0; cursor: pointer;
     border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel);
     color: var(--text-faint); font-size: 10.5px; font-family: inherit;
     writing-mode: vertical-rl; display: flex; align-items: center; justify-content: center;
   }
-  #cvDrawerToggle:hover { border-color: var(--accent); color: var(--accent-text); }
+  #cvLibToggle:hover, #cvDrawerToggle:hover { border-color: var(--accent); color: var(--accent-text); }
   .cv-status { margin-top: 8px; font-size: 12.5px; color: var(--text-dim); min-height: 16px; }
   .cv-status.error { color: var(--err); }
   .cv-status.ok { color: var(--ok); }
@@ -701,7 +723,7 @@
     </div>
     <div class="tabs">
       <div class="tab active" id="tabGen" onclick="showTab('gen')">生成</div>
-      <div class="tab" id="tabCv" onclick="showTab('cv')">节点画布</div>
+      <div class="tab" id="tabCv" onclick="showTab('cv')">无限画布</div>
       <div class="tab" id="tabPrompts" onclick="showTab('prompts')">提示词</div>
       <div class="tab" id="tabAssets" onclick="showTab('assets')">资产库</div>
       <div class="tab" id="tabHist" onclick="showTab('hist')">历史记录</div>
@@ -862,6 +884,7 @@
       </span>
     </div>
     <div id="cvMain">
+      <button id="cvLibToggle" title="展开节点库">节点库 ▶</button>
       <div id="cvLib"></div>
       <div id="ncBox">
         <div id="ncLf"></div>
@@ -1001,6 +1024,21 @@
       <div class="mfoot">
         <button class="add-btn" id="apInsertBtn" onclick="insertSelectedAssets()" disabled>插入所选</button>
         <button class="add-btn" onclick="closeAssetPicker()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 画布预设编辑弹层 ========== -->
+  <div id="ncPresetEditMask" class="modal-mask hidden">
+    <div class="modal">
+      <b>编辑预设</b>
+      <label for="ncPresetEditName">名称</label>
+      <input id="ncPresetEditName" placeholder="预设名称">
+      <label for="ncPresetEditContent">预设内容</label>
+      <textarea id="ncPresetEditContent" rows="12"></textarea>
+      <div class="mfoot">
+        <button class="add-btn" onclick="ncClosePresetEditor()">取消</button>
+        <button class="go" onclick="ncSavePresetEdit()">保存</button>
       </div>
     </div>
   </div>

@@ -1,6 +1,7 @@
-// 节点画布（web/js/ncanvas.js）纯逻辑单元测试。
+// 节点画布（web/js/nc-*.js + ncanvas.js，按角色分文件）纯逻辑单元测试。
 // 运行：node --test tests/
-// 用 vm 沙箱加载 ncanvas.js（桩掉 window/document/localStorage），只测与 DOM 无关的组装/规范化逻辑。
+// 用 vm 沙箱按 web.go jsOrder 的注入顺序加载画布各文件（桩掉 window/document/localStorage），
+// 只测与 DOM 无关的组装/规范化逻辑。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,9 +9,12 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "web", "js", "ncanvas.js");
+const JS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "web", "js");
+// 与 web.go jsOrder 中的节点画布段保持一致（nc-nodes 顶层常量被 nc-drawer 顶层求值引用，顺序不能颠倒）
+const NC_FILES = ["nc-core.js", "nc-nodes.js", "nc-node-api.js", "nc-drawer.js", "ncanvas.js"];
+const SRC_CODE = NC_FILES.map(f => readFileSync(join(JS_DIR, f), "utf8")).join("\n;\n");
 
-// 加载 ncanvas.js，返回沙箱内暴露的测试接口
+// 加载节点画布全部文件，返回沙箱内暴露的测试接口
 // opts.brokenStorage: 模拟 WebView2 SetHtml 不透明源——访问 localStorage 即抛 SecurityError
 function loadCanvas(opts = {}) {
   const storage = opts.brokenStorage
@@ -22,14 +26,17 @@ function loadCanvas(opts = {}) {
     localStorage: storage,
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     console, setTimeout, clearTimeout, queueMicrotask, Date, Math, JSON, Promise,
+    // 媒体节点绑定的是生成页参考列表（gen.js 全局）；$ 在 ncMediaEntry 图片槽位分支里探测 fixPos 开关
+    images: [], audios: [], videos: [], $: () => null,
   };
   vm.createContext(sandbox);
   // const/let 在沙箱里不挂到全局对象，尾部追加导出语句把它们取出来
-  vm.runInContext(readFileSync(SRC, "utf8") + `
+  vm.runInContext(SRC_CODE + `
 ;globalThis.__t = {
   NC_TYPES, NC_PORTS, NC_MERGER_ACCEPT, NC_PORT_NAMES,
   ncNormalize, ncSerialize, ncNodeText, ncPortText, ncBuildPrompt, ncMerger,
-  ncAccepts, ncNodeTypeOfMod, NC_MOD_LABEL,
+  ncAccepts, ncNodeTypeOfMod, NC_MOD_LABEL, ncMediaEntry, ncApiLinkedMedia,
+  getImages: () => images, getAudios: () => audios, getVideos: () => videos,
   getNC: () => NC, setNC: d => { NC = d; },
   getList: () => NC_LIST, setList: (l, id) => { NC_LIST = l; ncActiveId = id; NC = l.find(e => e.id === id).data; },
   ncAddNode, ncLinkId,
@@ -189,6 +196,48 @@ test("ncAccepts: 输出节点只收合并器 out，聚合节点只收声明的�
   assert.ok(!T.ncAccepts(c, "in", "subject"));
   const t = mkNode("traits", "", { id: "t" });
   assert.ok(!T.ncAccepts(t, "in", "charpart"));   // 无 accept 的节点不收线
+});
+
+test("ncAccepts: API 节点的媒体口只收同类媒体节点，参数口规则不变", () => {
+  const a = mkNode("api", "", { id: "a" });
+  assert.ok(T.ncAccepts(a, "img", "img"));
+  assert.ok(T.ncAccepts(a, "aud", "aud"));
+  assert.ok(T.ncAccepts(a, "vid", "vid"));
+  assert.ok(!T.ncAccepts(a, "img", "aud"));      // 媒体口不跨类
+  assert.ok(!T.ncAccepts(a, "img", "subject"));  // 不收文本节点
+  assert.ok(!T.ncAccepts(a, "out", "img"));      // 提示词口仍只收合并器
+  assert.ok(T.ncAccepts(a, "dur", "param"));
+  assert.ok(!T.ncAccepts(a, "dur", "img"));
+  const r = mkNode("refimg", "", { id: "r" });
+  assert.ok(!T.ncAccepts(r, "in", "img"));       // 媒体节点自身不收线
+});
+
+// ---------- 媒体输入节点：绑定与连线收集 ----------
+
+test("ncMediaEntry: 按编号取生成页参考列表项，未绑定/越界返回 null", () => {
+  T.getAudios().push({ name: "a.mp3", dataUrl: "data:audio/mpeg;base64,x" }, { name: "b.wav", dataUrl: "data:audio/wav;base64,y" });
+  const n = mkNode("refaud", "", { id: "r1", ref: 2 });
+  assert.equal(T.ncMediaEntry(n).name, "b.wav");
+  assert.equal(T.ncMediaEntry(mkNode("refaud", "", { ref: 0 })), null);
+  assert.equal(T.ncMediaEntry(mkNode("refaud", "", { ref: 9 })), null);   // 绑定项已被删除
+});
+
+test("ncApiLinkedMedia: 按连线顺序收集已绑定的媒体项，未连线/全未绑定返回 null", () => {
+  T.getVideos().push({ name: "v1.mp4", dataUrl: "data:video/mp4;base64,a", dur: 5 }, { name: "v2.mp4", dataUrl: "data:video/mp4;base64,b", dur: 8 });
+  const api = mkNode("api", "", { id: "api" });
+  const r1 = mkNode("refvid", "", { id: "r1", ref: 1 });
+  const r2 = mkNode("refvid", "", { id: "r2", ref: 2 });
+  const r0 = mkNode("refvid", "", { id: "r0", ref: 0 });   // 未绑定的媒体节点
+  const wrong = mkNode("refaud", "", { id: "w", ref: 1 }); // 类型不符的连线（正常拖线进不来，防脏数据）
+  T.setNC({
+    pan: { x: 0, y: 0 }, zoom: 1,
+    nodes: [api, r1, r2, r0, wrong],
+    links: [mkLink("r2", "api", "vid"), mkLink("r1", "api", "vid"), mkLink("r0", "api", "vid"), mkLink("w", "api", "vid")],
+  });
+  assert.deepEqual(T.ncApiLinkedMedia(api, "vid").map(f => f.name), ["v2.mp4", "v1.mp4"]);   // 连线顺序
+  assert.equal(T.ncApiLinkedMedia(api, "aud"), null);   // 该类没连线 → 调用方沿用生成页整份列表
+  T.setNC({ pan: { x: 0, y: 0 }, zoom: 1, nodes: [api, r0], links: [mkLink("r0", "api", "vid")] });
+  assert.equal(T.ncApiLinkedMedia(api, "vid"), null);   // 连了但都没绑定 → 同样回退整份列表
 });
 
 // ---------- module 键映射（预设 → 节点类型） ----------

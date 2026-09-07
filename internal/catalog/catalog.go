@@ -116,6 +116,7 @@ type SubmitInput struct {
 	Audios     []string `json:"audios"` // data URI
 	Videos     []string `json:"videos"` // data URI
 	Seed       *int     `json:"seed"`   // 选填，nil 表示不指定
+	Src        string   `json:"src,omitempty"` // 来源标记：画布 API 节点 id（生成页提交为空），随任务快照回传给前端
 }
 
 // BuildParams 按工作流类型把统一输入映射为 API 请求参数

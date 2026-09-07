@@ -132,6 +132,9 @@ function buildAssetCard(a, imgItems) {
       img.alt = "";
       img.style.cursor = "zoom-in";
       img.onclick = () => pvOpenList(imgItems, imgItems.findIndex(x => x.dataUrl === assetUrl(a)));
+      // 入库时记录了宽高：按真实比例预留媒体框（覆盖默认 4/3 与加载后的竖图翻转），
+      // 卡片高度从建卡起就确定，图片加载不再触发整格重排——滚动条因此不再跳
+      if (a.w > 0 && a.h > 0) media.style.aspectRatio = `${a.w} / ${a.h}`;
       media.appendChild(img);
       watchMasonryMedia(media, grid);
     } else if (a.kind === "vid") {
@@ -275,7 +278,11 @@ function openAssetPicker(kind) {
   assetPicker.open();
 }
 
-function closeAssetPicker() { $("assetPickerMask").classList.add("hidden"); }
+function closeAssetPicker() {
+  $("assetPickerMask").classList.add("hidden");
+  // 弹层里插入的参考文件进了生成页列表：画布上媒体/人物节点的绑定下拉需要刷新（函数由节点画布模块定义）
+  if (window.ncRefreshRefBindings) ncRefreshRefBindings();
+}
 
 function togglePickerSel(a, item, on) {
   on ? pickerSel.add(a.id) : pickerSel.delete(a.id);
