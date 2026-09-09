@@ -431,8 +431,10 @@
   .cv-tab.on { border-color: var(--accent); color: var(--accent-text); background: var(--accent-bg); }
   .cv-tab-add { color: var(--text-faint); font-weight: 600; }
   /* 左侧节点库 */
-  /* 画布页整体撑满视口：顶栏 + 菜单栏 + 主区（弹性）+ 底部消息框，消除底部空档 */
-  #cvPanel { display: flex; flex-direction: column; height: calc(100vh - 150px); min-height: 460px; }
+  /* 画布页整体撑满视口：画布标签页时 body 切整页 flex 列（showTab 加 cv-mode 类），
+     顶栏/菜单栏/消息框之外的高度全部给画布主区，不猜像素、窗口 resize 自动跟随 */
+  body.cv-mode { height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; }
+  #cvPanel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
   #cvMain { display: flex; gap: 8px; align-items: stretch; flex: 1; min-height: 0; }
   #cvMain #ncBox { flex: 1; min-width: 0; }
   #cvLib {

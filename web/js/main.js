@@ -2,6 +2,8 @@
 
 // ---------- 标签页 ----------
 function showTab(t) {
+  // 画布页整页 flex 撑满视口（底部无空档），其它页恢复自然滚动流
+  document.body.classList.toggle("cv-mode", t === "cv");
   $("tabGen").classList.toggle("active", t === "gen");
   $("tabPrompts").classList.toggle("active", t === "prompts");
   $("tabCv").classList.toggle("active", t === "cv");
