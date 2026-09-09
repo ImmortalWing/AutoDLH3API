@@ -360,6 +360,7 @@ function ncAddMenu(x, y) {
 
 function ncCtxMenu(e) {
   e.preventDefault();
+  if (e.target.closest("#ncFabGo")) return;   // 悬浮按钮上右键不弹加节点菜单
   const nodeEl = e.target.closest(".nc-node");
   if (!nodeEl) {
     // 右键点在连线上：只给"断开连线"
@@ -417,6 +418,23 @@ function ncApplyUiState() {
   ncDrawerSetOpen(ncStore.getItem("cvDrOpen") !== "0");
 }
 
+// 悬浮生成按钮：唯一的 API 节点直接提交；多个弹菜单选择；没有 API 节点则用「输出」节点走生成页当前工作流
+function ncFabSubmit() {
+  const apis = NC.nodes.filter(n => n.type === "api");
+  if (apis.length === 1) { ncApiSubmit(apis[0]); return; }
+  if (apis.length > 1) {
+    const r = $("ncFabGo").getBoundingClientRect();
+    ctxMenu(r.left, r.top - 8, apis.map(n => {
+      const wfName = ((NC_API_CAT || []).find(w => n.cfg && w.id === n.cfg.wf) || {}).name || (n.cfg && n.cfg.wf) || "未选工作流";
+      return { label: `节点 #${n.seq}（${wfName}）`, fn: () => ncApiSubmit(n) };
+    }));
+    return;
+  }
+  const out = NC.nodes.find(n => n.type === "output");
+  if (out && (out._text || "").trim()) { submit(out._text); return; }
+  setStatus("画布上没有可提交的节点——请连一个「输出」或「AutoDL API」节点", "error");
+}
+
 // ---------- 初始化 ----------
 window.addEventListener("DOMContentLoaded", async () => {
   await ncRestore();
@@ -447,6 +465,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   if (!$("cvPanel").classList.contains("hidden")) ncEnsureLf();
 
   const box = $("ncBox");
+  // 悬浮生成按钮：pointerdown 不透给画布（否则点它会触发平移），dblclick/contextmenu 也不弹加节点菜单
+  const fab = $("ncFabGo");
+  fab.onclick = ncFabSubmit;
+  fab.addEventListener("pointerdown", e => e.stopPropagation());
   // 节点库/停靠区拖入：落点即世界坐标；JSON 载荷区分 预设/资产，纯文本是节点类型，文件则生成参考节点
   box.addEventListener("dragover", e => e.preventDefault());
   box.addEventListener("drop", e => {
@@ -473,7 +495,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   // 拖空白平移；Shift+拖框选；点在连线上则选中/拖动连线
   box.addEventListener("pointerdown", e => {
-    if (e.button !== 0 || e.target.closest(".nc-node")) return;
+    if (e.button !== 0 || e.target.closest(".nc-node") || e.target.closest("#ncFabGo")) return;
     if (e.shiftKey) { ncRubberStart(e); return; }
     const wp = ncToWorld(e.clientX, e.clientY);
     const wl = ncHitLink(wp.x, wp.y);
@@ -523,7 +545,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     ncChanged();
   }, { passive: false });
   box.addEventListener("dblclick", e => {
-    if (e.target.closest(".nc-node")) return;
+    if (e.target.closest(".nc-node") || e.target.closest("#ncFabGo")) return;
     // 双击连线 = 断开；双击空白 = 添加节点菜单
     const wp = ncToWorld(e.clientX, e.clientY);
     const wl = ncHitLink(wp.x, wp.y);

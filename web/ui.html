@@ -431,11 +431,13 @@
   .cv-tab.on { border-color: var(--accent); color: var(--accent-text); background: var(--accent-bg); }
   .cv-tab-add { color: var(--text-faint); font-weight: 600; }
   /* 左侧节点库 */
-  #cvMain { display: flex; gap: 8px; align-items: stretch; }
+  /* 画布页整体撑满视口：顶栏 + 菜单栏 + 主区（弹性）+ 底部消息框，消除底部空档 */
+  #cvPanel { display: flex; flex-direction: column; height: calc(100vh - 150px); min-height: 460px; }
+  #cvMain { display: flex; gap: 8px; align-items: stretch; flex: 1; min-height: 0; }
   #cvMain #ncBox { flex: 1; min-width: 0; }
   #cvLib {
     width: 176px; flex-shrink: 0; margin-top: 8px; padding: 8px 10px; box-sizing: border-box;
-    height: 76vh; overflow-y: auto; overscroll-behavior: contain;
+    overflow-y: auto; overscroll-behavior: contain;
     background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
   }
   .cv-lib-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
@@ -451,7 +453,7 @@
   .cv-lib-item .cv-lib-sub { margin-left: auto; font-size: 10px; color: var(--text-faint); }
   .cv-lib-hint { margin-top: 12px; font-size: 10.5px; color: var(--text-faint); line-height: 1.6; }
   #ncBox {
-    margin-top: 8px; height: 76vh; overflow: hidden; position: relative; cursor: grab;
+    margin-top: 8px; min-height: 300px; overflow: hidden; position: relative; cursor: grab;
     border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input);
     overscroll-behavior: contain;
   }
@@ -569,7 +571,7 @@
   /* 右侧抽屉：提示词预设 + 资产库（纵向列表 + 搜索，可折叠） */
   #cvDrawer {
     width: 216px; flex-shrink: 0; margin-top: 8px; padding: 8px 10px; box-sizing: border-box;
-    height: 76vh; display: flex; flex-direction: column;
+    display: flex; flex-direction: column;
     background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
   }
   .cv-dr-tabs { display: flex; gap: 4px; }
@@ -627,15 +629,30 @@
   .cv-dr-grp-n { font-size: 10px; color: var(--text-faint); }
   .cv-dr-hint { margin-top: 6px; font-size: 10.5px; color: var(--text-faint); line-height: 1.6; }
   #cvLibToggle, #cvDrawerToggle {
-    margin-top: 8px; flex-shrink: 0; width: 18px; height: 76vh; padding: 0; cursor: pointer;
+    margin-top: 8px; flex-shrink: 0; width: 18px; padding: 0; cursor: pointer;
     border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel);
     color: var(--text-faint); font-size: 10.5px; font-family: inherit;
     writing-mode: vertical-rl; display: flex; align-items: center; justify-content: center;
   }
   #cvLibToggle:hover, #cvDrawerToggle:hover { border-color: var(--accent); color: var(--accent-text); }
-  .cv-status { margin-top: 8px; font-size: 12.5px; color: var(--text-dim); min-height: 16px; }
-  .cv-status.error { color: var(--err); }
-  .cv-status.ok { color: var(--ok); }
+  /* 画布消息框：逐条追加的状态日志（setStatus 写入），固定高度可滚动 */
+  .cv-status {
+    margin-top: 8px; height: 52px; overflow-y: auto; flex-shrink: 0;
+    font-size: 11.5px; color: var(--text-dim); line-height: 1.5;
+    background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px;
+  }
+  .cv-status:empty::before { content: "就绪"; color: var(--text-faint); }
+  .cv-log-line.error { color: var(--err); }
+  .cv-log-line.ok { color: var(--ok); }
+  /* 画布右下悬浮生成按钮 */
+  #ncFabGo {
+    position: absolute; right: 16px; bottom: 16px; z-index: 6;
+    padding: 10px 22px; font-size: 14px; font-weight: 600; font-family: inherit;
+    color: #fff; background: var(--accent); border: none; border-radius: 22px; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0,0,0,.35); transition: transform .12s ease, filter .12s ease;
+  }
+  #ncFabGo:hover { filter: brightness(1.12); transform: translateY(-1px); }
+  #ncFabGo:active { transform: translateY(0); }
 
   /* 自绘右键菜单 */
   .ctx-menu {
@@ -903,6 +920,7 @@
       <div id="ncBox">
         <div id="ncLf"></div>
         <div id="ncWorld"><div id="ncGrid"></div></div>
+        <button id="ncFabGo" title="提交生成：有 AutoDL API 节点时用它（多个则选择），否则用「输出」节点组装的提示词走生成页当前工作流">▶ 生成</button>
       </div>
       <div id="cvDrawer" class="hidden">
         <div class="cv-dr-tabs">

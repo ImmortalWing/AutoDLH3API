@@ -7,9 +7,18 @@ const promptEl = $("prompt");
 
 function setStatus(text, cls) {
   statusEl.textContent = text; statusEl.className = cls || "";
-  // 节点画布页有自己的状态栏，两处同步显示
+  // 画布页底部是消息框：带时间戳逐条追加（新消息滚到底部，最多保留 60 条）
   const cs = $("cvStatus");
-  if (cs) { cs.textContent = text; cs.className = "cv-status " + (cls || ""); }
+  if (cs) {
+    const t = new Date();
+    const ts = [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, "0")).join(":");
+    const line = document.createElement("div");
+    line.className = "cv-log-line" + (cls ? " " + cls : "");
+    line.textContent = `${ts}  ${text}`;
+    cs.appendChild(line);
+    while (cs.children.length > 60) cs.removeChild(cs.firstChild);
+    cs.scrollTop = cs.scrollHeight;
+  }
 }
 
 function esc(s) {
