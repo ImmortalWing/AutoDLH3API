@@ -354,13 +354,16 @@ window.addEventListener("DOMContentLoaded", async () => {
   if (!$("cvPanel").classList.contains("hidden")) ncEnsureLf();
 
   const box = $("ncBox");
-  // 节点库/停靠区拖入：落点即世界坐标；JSON 载荷区分 预设/资产，纯文本是节点类型
+  // 节点库/停靠区拖入：落点即世界坐标；JSON 载荷区分 预设/资产，纯文本是节点类型，文件则生成参考节点
   box.addEventListener("dragover", e => e.preventDefault());
   box.addEventListener("drop", e => {
     e.preventDefault();
+    const p = ncToWorld(e.clientX, e.clientY);
+    // 外部文件直接拖上画布：自动插入参考列表并生成绑定好的节点（图片→人物，音频/视频→参考媒体）
+    const files = [...(e.dataTransfer.files || [])];
+    if (files.length) { ncDropFiles(files, p); return; }
     const raw = e.dataTransfer.getData("text/plain");
     if (!raw) return;
-    const p = ncToWorld(e.clientX, e.clientY);
     let payload = null;
     try { payload = JSON.parse(raw); } catch (err) {}
     if (payload && payload.nc === "preset") { ncSpawnPreset(payload, p); return; }

@@ -212,7 +212,7 @@ function ncSpawnPreset(p, pos) {
   setStatus(`已生成「${NC_TYPES[type].label}」节点：${p.name}`, "ok");
 }
 
-// 资产拖入画布：插入参考文件 + 生成绑定好的节点——图片→人物节点，音频/视频→对应参考媒体节点（pos 为空 = 视口中心）
+// 资产拖入画布：取回 data_url 后走统一的"参考文件 → 节点"生成（pos 为空 = 视口中心）
 async function ncDropAsset(a, pos) {
   let dataUrl;
   try { dataUrl = await urlToDataURL(assetUrl(a)); } catch (e) {
@@ -220,26 +220,45 @@ async function ncDropAsset(a, pos) {
     return;
   }
   if (a.mime && dataUrl.startsWith("data:")) dataUrl = dataUrl.replace(/^data:[^;]+/, "data:" + a.mime);
-  const err = addRef(a.kind, { name: a.name, dataUrl });
+  ncAddRefNode(a.kind, a.name, dataUrl, pos);
+}
+
+// 本地文件直接拖入画布：读成 data_url 后按类型生成绑定好的节点（多文件落点逐次错开）
+function ncDropFiles(files, pos) {
+  [...files].forEach((f, i) => {
+    const mime = sniffMime(f);
+    const kind = mime.startsWith("image/") ? "img" : mime.startsWith("audio/") ? "aud" : mime.startsWith("video/") ? "vid" : "";
+    if (!kind) { setStatus(`无法识别: ${f.name}（${mime || "未知类型"}）`, "error"); return; }
+    const rd = new FileReader();
+    rd.onload = () => ncAddRefNode(kind, f.name, rd.result, pos && { x: pos.x + i * 28, y: pos.y + i * 28 });
+    rd.onerror = () => setStatus("文件读取失败: " + f.name, "error");
+    rd.readAsDataURL(f);
+  });
+}
+
+// 参考文件 → 画布节点（资产拖入与本地文件拖入共用）：插入生成页参考列表 + 生成绑定好的节点
+//——图片→人物节点并绑定该图，音频/视频→对应参考媒体节点（pos 为空 = 视口中心）
+function ncAddRefNode(kind, name, dataUrl, pos) {
+  const err = addRef(kind, { name, dataUrl });
   if (err) { setStatus(err, "error"); return; }
   if (!pos) {
     const r = $("ncBox").getBoundingClientRect();
     pos = ncToWorld(r.left + r.width / 2, r.top + r.height / 2);
   }
-  if (a.kind === "img") {
+  if (kind === "img") {
     const fix = $("fixPos") && $("fixPos").checked;
     const last = images[images.length - 1];
     const n = ncAddNode("character", pos.x - NC_NODE_W / 2, pos.y - 20, "");
     n.ref = fix && last.slot ? last.slot : images.length;
     ncRender();
     ncChanged();
-    setStatus(`已插入参考图并生成「人物」节点：${a.name}`, "ok");
+    setStatus(`已插入参考图并生成「人物」节点：${name}`, "ok");
     return;
   }
-  const list = a.kind === "aud" ? audios : videos;
-  const n = ncAddNode(a.kind === "aud" ? "refaud" : "refvid", pos.x - NC_NODE_W / 2, pos.y - 20, "");
+  const list = kind === "aud" ? audios : videos;
+  const n = ncAddNode(kind === "aud" ? "refaud" : "refvid", pos.x - NC_NODE_W / 2, pos.y - 20, "");
   n.ref = list.length;
   ncRender();
   ncChanged();
-  setStatus(`已插入参考${ASSET_KIND_NAMES[a.kind]}并生成节点：${a.name}`, "ok");
+  setStatus(`已插入参考${ASSET_KIND_NAMES[kind]}并生成节点：${name}`, "ok");
 }
