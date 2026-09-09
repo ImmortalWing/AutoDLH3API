@@ -96,7 +96,7 @@ function ncBuildApiBody(d, n) {
     const noDurRes = w.kind === "tts" || w.kind === "vidref";
     durRow.style.display = noDurRes ? "none" : "";
     resRow.style.display = noDurRes ? "none" : "";
-    seedRow.style.display = (w.kind === "vidref" || w.kind === "multi") ? "" : "none";
+    seedRow.style.display = (w.kind === "vidref" || w.kind === "multi" || w.kind === "multiaudio") ? "" : "none";
     durLabel.textContent = w.dur_label || "时长（秒）";
     durInp.min = w.dur_min;
     durInp.max = w.dur_max;
@@ -176,7 +176,7 @@ async function ncApiSubmit(n) {
   const text = (n._text || "").trim();
   if (!text && w.kind !== "lipsync" && w.kind !== "vidref" && !(await dlgConfirm("提示词为空，仍要提交吗？"))) return;
   let seed = null;
-  if (w.kind === "vidref" || w.kind === "multi") {
+  if (w.kind === "vidref" || w.kind === "multi" || w.kind === "multiaudio") {
     const s = (n._seedInp.value || "").trim();
     if (s !== "") {
       seed = Number(s);

@@ -77,6 +77,14 @@ var autodlWorkflows = []Workflow{
 		MaxImages: 9, MaxAudio: 3, AcceptImg: imgTypes, AcceptAudio: audTypes,
 	},
 	{
+		// H3 多图多音频生视频（升级画质，zm_u24 版）：ref_image_0 必填 + ref_image_1..8 选填 + ref_audio_0..2 选填
+		// + prompt + duration + resolution + 选填 seed
+		ID: "minimax_h3_zm_u24", Name: "H3多图多音频生视频(升级画质)", Kind: "multiaudio",
+		Resolutions: []string{"480p竖", "768p竖", "480p横", "768p横", "480p(1:1)", "768p(1:1)"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "时长（秒）",
+		MinImages: 1, MaxImages: 9, MaxAudio: 3, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
 		ID: "minimax_h3_image_audio_to_video", Name: "H3图生视频-音频同步(自动对口型)", Kind: "lipsync",
 		Resolutions: []string{"480p竖", "768p竖", "1080p竖", "480p横", "768p横", "1080p横"},
 		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "音频截取时长（秒）",

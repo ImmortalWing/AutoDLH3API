@@ -139,7 +139,7 @@ function renderForm() {
   const noDurRes = k === "tts" || k === "vidref";
   $("durBox").classList.toggle("hidden", noDurRes);
   $("resBox").classList.toggle("hidden", noDurRes);
-  $("seedBox").classList.toggle("hidden", !(k === "vidref" || k === "multi"));
+  $("seedBox").classList.toggle("hidden", !(k === "vidref" || k === "multi" || k === "multiaudio"));
   $("vidBox").classList.toggle("hidden", k !== "vidref");
   $("durLabel").textContent = w.dur_label || "时长（秒）";
 
@@ -674,7 +674,7 @@ async function submit(promptOverride, btnEl) {
   const promptText = (promptOverride !== undefined ? promptOverride : $("prompt").value).trim();
   const seedStr = $("seed").value.trim();
   let seed = null;
-  if ((w.kind === "vidref" || w.kind === "multi") && seedStr !== "") {
+  if ((w.kind === "vidref" || w.kind === "multi" || w.kind === "multiaudio") && seedStr !== "") {
     seed = Number(seedStr);
     if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); return; }
   }
