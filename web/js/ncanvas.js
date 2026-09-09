@@ -451,6 +451,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("cvLibToggle").onclick = () => ncLibSetOpen($("cvLib").classList.contains("hidden"));
   // 右侧抽屉：开关 / 标签页 / 搜索 / 资产类型筛选
   $("cvDrawerToggle").onclick = () => ncDrawerSetOpen($("cvDrawer").classList.contains("hidden"));
+  $("cvDrTabQueue").onclick = () => ncDrawerSetTab("queue");
   $("cvDrTabPreset").onclick = () => ncDrawerSetTab("preset");
   $("cvDrTabAsset").onclick = () => ncDrawerSetTab("asset");
   $("cvDrAdd").onclick = () => ncOpenPresetEditor(null);   // 新建提示词预设（选分组 + 填名称内容）

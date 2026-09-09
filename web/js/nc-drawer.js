@@ -31,28 +31,100 @@ async function ncLoadDock() {
 function ncDrawerSetOpen(open) {
   $("cvDrawer").classList.toggle("hidden", !open);
   const t = $("cvDrawerToggle");
-  t.textContent = open ? "▶" : "◀ 预设·资产";
-  t.title = open ? "收起面板" : "展开预设 / 资产库";
+  t.textContent = open ? "▶" : "◀ 队列·预设·资产";
+  t.title = open ? "收起面板" : "展开队列 / 预设 / 资产库";
   ncStore.setItem("cvDrOpen", open ? "1" : "0");
 }
 
 function ncDrawerSetTab(tab) {
   ncDrTab = tab;
   ncStore.setItem("cvDrTab", tab);
+  $("cvDrTabQueue").classList.toggle("on", tab === "queue");
   $("cvDrTabPreset").classList.toggle("on", tab === "preset");
   $("cvDrTabAsset").classList.toggle("on", tab === "asset");
   $("cvDrKind").style.display = tab === "asset" ? "" : "none";
-  $("cvDrAdd").style.display = tab === "preset" ? "" : "none";   // 新建预设按钮只在预设标签页出现
+  $("cvDrSearch").style.display = tab === "queue" ? "none" : "";   // 队列页不用搜索框
+  $("cvDrAdd").style.display = tab === "preset" ? "" : "none";     // 新建预设按钮只在预设标签页出现
   ncRenderDrawer();
 }
+
+// 抽屉底部提示按标签页切换
+const NC_DR_HINTS = {
+  queue: "任务完成自动写入历史记录；API 节点连了「输出视频」节点时结果会直接显示在节点上",
+  preset: "点击加到视口中心 · 拖上画布定点放置；节点右键可「存为预设」",
+  asset: "点击插入参考并生成节点 · 拖上画布定点放置；资产在「资产库」标签页管理",
+};
 
 function ncRenderDrawer() {
   const list = $("cvDrList");
   if (!list) return;
-  const q = ($("cvDrSearch").value || "").trim().toLowerCase();
+  const hint = document.querySelector(".cv-dr-hint");
+  if (hint) hint.textContent = NC_DR_HINTS[ncDrTab] || "";
   list.innerHTML = "";
+  if (ncDrTab === "queue") { ncRenderDrawerQueue(list); return; }
+  const q = ($("cvDrSearch").value || "").trim().toLowerCase();
   if (ncDrTab === "preset") ncRenderDrawerPresets(list, q);
   else ncRenderDrawerAssets(list, q);
+}
+
+// ---------- 队列标签页：任务快照的紧凑列表（数据源是 gen.js 的 TASKS，onTasks 推送时经 ncQueueTick 刷新） ----------
+// 角标：有排队/运行中的任务时在标签上显示数量
+function ncQueueTick(tasks) {
+  const active = tasks.filter(t => t.status === "QUEUED" || t.status === "RUNNING").length;
+  $("cvDrTabQueue").textContent = active ? `队列(${active})` : "队列";
+  if (ncDrTab === "queue" && !$("cvDrawer").classList.contains("hidden")) ncRenderDrawer();
+}
+
+function ncRenderDrawerQueue(list) {
+  const tasks = TASKS || [];
+  if (!tasks.length) {
+    list.appendChild(el("div", "cv-dr-empty", "队列为空——点画布右下角「▶ 生成」或节点上的「生成」提交任务"));
+    return;
+  }
+  [...tasks].reverse().forEach(t => {   // 最新在上
+    const [label, color] = TASK_STATUS[t.status] || [esc(t.status), "var(--text-dim)"];
+    const d = el("div", "cv-dr-item cv-q-item");
+    const sub = [t.elapsed ? t.elapsed + "s" : "", t.cost > 0 ? `预估 ¥${t.cost.toFixed(2)}` : "",
+      t.status === "RUNNING" && t.remote_status ? t.remote_status : "",
+      t.status === "SUCCESS" && (t.files || []).length ? `${t.files.length} 个文件` : ""].filter(Boolean).join(" · ");
+    d.innerHTML =
+      `<div class="cv-q-top"><span class="cv-q-id">#${esc(t.id.replace(/^q/, ""))}</span>` +
+      `<span class="cv-q-wf" title="${esc(t.wf_name)}">${esc(t.wf_name)}</span>` +
+      `<span class="cv-q-badge" style="color:${color};border-color:${color}">${label}</span></div>` +
+      (sub ? `<div class="cv-q-sub">${esc(sub)}</div>` : "") +
+      (t.error ? `<div class="cv-q-err">${esc(t.error)}</div>` : "");
+    // 成功且有图片结果：点击放大浏览
+    if (t.status === "SUCCESS" && FILE_BASE) {
+      const imgs = (t.files || []).filter(Boolean).map(f => fileName(f))
+        .filter(nm => /\.(png|jpg|jpeg|webp)$/i.test(nm))
+        .map(nm => ({ name: nm, dataUrl: FILE_BASE + encodeURIComponent(nm) }));
+      if (imgs.length) {
+        d.style.cursor = "zoom-in";
+        d.title = "点击查看图片结果";
+        d.onclick = () => pvOpenList(imgs, 0);
+      }
+    }
+    const ops = el("div", "cv-q-ops");
+    if (t.status === "FAILED" || t.status === "CANCELED") {
+      ops.appendChild(mkBtn("重试", async ev => {
+        ev.stopPropagation();
+        const err = await window.goRetryTask(t.id);
+        if (err) setStatus(goErr(err), "error");
+      }, "hist-del"));
+    }
+    ops.appendChild(mkBtn("删除", async ev => {
+      ev.stopPropagation();
+      if (t.status === "QUEUED" || t.status === "RUNNING") {
+        let msg = `任务 #${t.id.replace(/^q/, "")} 未完成，确定要删除吗？`;
+        if (t.status === "RUNNING") msg += "\n（已提交到服务端的任务无法中断，删除后仍会在后台完成并写入历史）";
+        if (!(await dlgConfirm(msg, { title: "删除任务", danger: true }))) return;
+      }
+      const err = await window.goDeleteTask(t.id);
+      if (err) setStatus(goErr(err), "error");
+    }, "hist-del"));
+    d.appendChild(ops);
+    list.appendChild(d);
+  });
 }
 
 // 预设列表：按节点类型分组存放（组顺序同左侧节点库；组头点击折叠/展开并记忆，搜索时强制全部展开）；

@@ -716,10 +716,13 @@ const TASK_STATUS = {
 };
 let knownTaskIds = new Set();
 let terminalSeen = new Set();
+let TASKS = [];   // 最近一次队列快照（画布队列抽屉共用）
 
 window.onTasks = tasks => {
   tasks = tasks || [];
+  TASKS = tasks;
   renderTasks(tasks);
+  if (window.ncQueueTick) ncQueueTick(tasks);   // 画布队列抽屉：刷新角标与列表
   const ids = new Set(tasks.map(t => t.id));
   for (const id of knownTaskIds) if (!ids.has(id)) knownTaskIds.delete(id);
   for (const id of terminalSeen) if (!ids.has(id)) terminalSeen.delete(id);
