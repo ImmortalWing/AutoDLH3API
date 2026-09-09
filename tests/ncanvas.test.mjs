@@ -16,6 +16,8 @@ const SRC_CODE = NC_FILES.map(f => readFileSync(join(JS_DIR, f), "utf8")).join("
 
 // 加载节点画布全部文件，返回沙箱内暴露的测试接口
 // opts.brokenStorage: 模拟 WebView2 SetHtml 不透明源——访问 localStorage 即抛 SecurityError
+//（画布 UI 状态已改走 settings.json 的 cv 袋（CV_STATE/cvStateSet 桩），本用例退化为
+//  验证画布加载完全不触碰 localStorage）
 function loadCanvas(opts = {}) {
   const storage = opts.brokenStorage
     ? { getItem: () => { throw new Error("SecurityError: opaque origin"); }, setItem: () => { throw new Error("SecurityError: opaque origin"); } }
@@ -28,6 +30,8 @@ function loadCanvas(opts = {}) {
     console, setTimeout, clearTimeout, queueMicrotask, Date, Math, JSON, Promise,
     // 媒体节点绑定的是生成页参考列表（gen.js 全局）；$ 在 ncMediaEntry 图片槽位分支里探测 fixPos 开关
     images: [], audios: [], videos: [], $: () => null,
+    // util.js 的画布 UI 状态键值袋（settings.json 的 cv 字段）
+    CV_STATE: {}, cvStateSet: (k, v) => { sandbox.CV_STATE[k] = String(v); },
   };
   vm.createContext(sandbox);
   // const/let 在沙箱里不挂到全局对象，尾部追加导出语句把它们取出来
@@ -55,8 +59,9 @@ function mkLink(from, to, port) { return { id: "l" + Math.random().toString(36).
 
 // ---------- ncNormalize：数据规范化 / 旧版迁移 ----------
 
-test("模块加载: localStorage 不可用（WebView2 不透明源）时不崩溃，逻辑照常", () => {
-  // 回归：抽屉状态记忆曾直接用 localStorage，顶层抛错导致整个 ncanvas.js 报废、画布页全白
+test("模块加载: localStorage 完全不可用（WebView2 不透明源）时画布照常工作", () => {
+  // 画布 UI 状态持久化走 settings.json 的 cv 袋，不再触碰 localStorage；
+  // 本用例确认 localStorage 抛错环境下整套画布文件加载与组装逻辑不受影响
   const S = loadCanvas({ brokenStorage: true });
   const n = mkNode("subject", "主体", { id: "s1" });
   S.setNC({ pan: { x: 0, y: 0 }, zoom: 1, nodes: [n], links: [] });

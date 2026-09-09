@@ -78,7 +78,7 @@ function buildHistCard(e) {
   if ((e.files || []).some(f => f)) {
     foot.appendChild(mkBtn("打开目录", async () => {
       const err = await window.goOpenHistoryDir(e.task_id);
-      if (err) setStatus(err.startsWith("!") ? err.slice(1) : err, "error");
+      if (err) setStatus(goErr(err), "error");
     }, "hist-del"));
   }
 
@@ -88,7 +88,7 @@ function buildHistCard(e) {
     const delFiles = (e.files || []).some(f => f) &&
       (await dlgConfirm("是否同时删除对应的生成文件？\n确定 = 记录和文件一起删除\n取消 = 仅删除记录，文件保留", { title: "删除记录", danger: true }));
     const err = await window.goDeleteHistory(e.task_id, !!delFiles);
-    if (err) { setStatus(err.startsWith("!") ? err.slice(1) : err, "error"); return; }
+    if (err) { setStatus(goErr(err), "error"); return; }
     // 就地标记为已删除：不重新加载列表，避免瀑布流重新布局、滚动位置跳动。
     // histEntries 里保留该条，保证懒加载的下标对齐；下次 loadHistory 时才会真正消失
     card.classList.add("deleted");

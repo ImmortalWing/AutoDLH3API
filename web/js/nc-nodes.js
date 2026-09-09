@@ -209,6 +209,7 @@ function ncBuildSourceBody(d, n, t) {
         op.textContent = `图${no} · ${f.name}`;
         sel.appendChild(op);
       });
+      if (n.ref && ![...sel.options].some(o => +o.value === n.ref)) n.ref = 0;   // 绑定的图已被删除：回落到未绑定（与媒体节点行为一致）
       sel.value = n.ref || "";
       const img = images.find((f, i) => (fix && f.slot ? f.slot : i + 1) === +sel.value);
       thumb.style.display = img ? "" : "none";
@@ -228,7 +229,7 @@ function ncBuildSourceBody(d, n, t) {
       inp.type = "text";
       inp.value = n.fields[k] || "";
       inp.placeholder = ph || "";
-      inp.addEventListener("input", () => { n.fields[k] = inp.value; ncChanged(); });
+      inp.addEventListener("input", () => { n.fields[k] = inp.value; ncTextChanged(); });
       inp.addEventListener("pointerdown", e => e.stopPropagation());
       row.appendChild(inp);
       d.appendChild(row);
@@ -239,7 +240,7 @@ function ncBuildSourceBody(d, n, t) {
   ta.placeholder = t.ph || "";
   ta.value = n.text;
   const grow = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; };
-  ta.addEventListener("input", () => { n.text = ta.value; grow(); ncChanged(); });
+  ta.addEventListener("input", () => { n.text = ta.value; grow(); ncTextChanged(); });
   ta.addEventListener("pointerdown", e => e.stopPropagation());
   d.appendChild(ta);
   n._ta = ta;
@@ -334,6 +335,7 @@ function ncBuildOutVidBody(d, n) {
 function ncOutVidRender(n) {
   const wrap = n._ovWrap;
   if (!wrap) return;
+  stopMedia(wrap);   // 重建前先停掉正在播放的视频，避免移除后仍在后台解码发声
   wrap.innerHTML = "";
   if (n.cfg.error) {
     wrap.appendChild(el("div", "nc-ov-empty err", "生成失败：" + n.cfg.error));

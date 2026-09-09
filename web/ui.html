@@ -298,9 +298,9 @@
   }
   .task-item .terr { margin-top: 3px; color: var(--err); font-size: 11.5px; word-break: break-all; }
   .task-item .tcost { flex-shrink: 0; font-size: 11px; color: var(--warn); }
-  #preview, #modPreview { margin-top: 10px; text-align: center; }
-  #preview .vpl, #preview img, #modPreview .vpl, #modPreview img { max-width: 100%; max-height: 300px; border-radius: 6px; background: #000; }
-  #preview audio, #modPreview audio { width: 100%; }
+  #preview { margin-top: 10px; text-align: center; }
+  #preview .vpl, #preview img { max-width: 100%; max-height: 300px; border-radius: 6px; background: #000; }
+  #preview audio { width: 100%; }
   .file { font-size: 12px; color: var(--text-dim); margin-top: 6px; user-select: text; }
 
   /* 历史记录 */
@@ -394,8 +394,6 @@
   .modal.dlg .mfoot { margin-top: 16px; }
   .modal.dlg .go { height: 32px; padding: 0 20px; font-size: 13px; }
 
-  .mod-toolbar { display: flex; align-items: center; gap: 10px; }
-  .mod-toolbar .mod-desc { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); line-height: 1.5; }
   /* 悬停提示气泡（components.js initHoverTip，data-tip 委托） */
   .app-tip {
     position: fixed; z-index: 80; max-width: 460px; pointer-events: none;
@@ -404,8 +402,6 @@
     padding: 8px 11px; font-size: 12px; line-height: 1.7;
     box-shadow: 0 4px 16px rgba(0,0,0,.35); user-select: text; white-space: pre-wrap;
   }
-  /* 分区小标题 */
-  .mod-sec-label { margin-top: 14px; font-size: 12.5px; color: var(--text-dim); }
   /* 节点画布（LeaferJS 连线层 + DOM 节点层，transform 同步 pan/zoom） */
   /* 顶部菜单栏 */
   #cvMenuBar {

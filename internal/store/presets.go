@@ -176,10 +176,17 @@ func (s *PresetStore) cleanupOrphansLocked() {
 	}
 }
 
-// hydrated 返回列表拷贝并把 File 还原成 data_url（供导出为可移植的外部格式）
+// hydrated 返回列表深拷贝并把 File 还原成 data_url（供导出为可移植的外部格式）。
+// 文件切片必须整段拷贝：浅拷贝会把还原出的 data_url 写回内存中的预设，
+// 污染后续 JSON() 响应与落盘文件（预设 JSON 会内联 base64）
 func (s *PresetStore) hydrated(list []Preset) []Preset {
 	out := make([]Preset, len(list))
-	copy(out, list)
+	for i := range list {
+		out[i] = list[i]
+		out[i].Images = append([]PresetFile(nil), list[i].Images...)
+		out[i].Audios = append([]PresetFile(nil), list[i].Audios...)
+		out[i].Videos = append([]PresetFile(nil), list[i].Videos...)
+	}
 	restore := func(files []PresetFile) {
 		for i := range files {
 			f := &files[i]

@@ -16,9 +16,9 @@ const wf = () => CATALOG.find(w => w.id === selectedId);
 
 // ---------- 提示词框事件（autoGrow/updatePromptCount 在 util.js） ----------
 promptEl.addEventListener("input", () => { autoGrow(promptEl); updatePromptCount(); });
-// Ctrl+Enter 直接提交
+// Ctrl+Enter 直接提交；e.repeat 拦长按自动重复，btn.disabled 拦提交中连按（否则会重复计费提交）
 promptEl.addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); submit(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.repeat && !btn.disabled) { e.preventDefault(); submit(); }
 });
 window.addEventListener("resize", () => autoGrow(promptEl));
 
@@ -33,6 +33,7 @@ async function initPlatforms() {
     o.value = p.id; o.textContent = p.name;
     sel.appendChild(o);
   });
+  if (!d.platforms.length) { setStatus("没有可用平台", "error"); btn.disabled = true; return false; }
   sel.value = d.default || d.platforms[0].id;
   await loadPlatform(sel.value);
   return true;
@@ -46,14 +47,17 @@ async function loadPlatform(pid) {
   PLATFORM = pid;
   const d = JSON.parse(await window.goGetCatalog(pid));
   if (d.error) { setStatus(d.error, "error"); return; }
-  CATALOG = d.workflows; DEFAULTS = d;
+  CATALOG = d.workflows || []; DEFAULTS = d;
+  if (!CATALOG.length) { setStatus("该平台没有可用工作流", "error"); return; }
   FILE_BASE = d.file_base || "";
   PROMPTS_BASE = d.prompts_base || "";
   PRESETS_BASE = d.presets_base || "";
   ASSETS_BASE = d.assets_base || "";
   ncOutVidRefreshAll();   // FILE_BASE 就绪后刷新输出视频节点（画布恢复可能早于本函数执行）
+  if (images.length || audios.length || videos.length) setStatus("已切换平台，参考文件已清空（各平台工作流不通用）");
   images = []; audios = []; videos = [];
   const st = d.settings || {};
+  CV_STATE = st.cv || {};   // 画布 UI 状态键值袋（抽屉/节点库开合等），ncStore 的持久化后端
   // 工作流：优先恢复上次使用的
   const defWf = st.workflow_id && CATALOG.some(w => w.id === st.workflow_id) ? st.workflow_id
     : (CATALOG.some(w => w.id === d.default_wf) ? d.default_wf : CATALOG[0].id);
@@ -88,6 +92,8 @@ function saveSettings() {
   }));
 }
 ["prompt", "duration", "resolution"].forEach(id => $(id).addEventListener("change", saveSettings));
+// 提示词只在 change（失焦）时保存；关窗前补一次，避免输入中直接关窗丢失
+window.addEventListener("beforeunload", saveSettings);
 // 开关切换：以当前显示顺序为准重排槽位，避免编号与实际顺序脱节；开启后删除会留空位
 $("fixPos").addEventListener("change", () => {
   renumberSlots();
@@ -107,7 +113,7 @@ function renderList() {
     CATALOG.forEach((w, i) => {
       const d = document.createElement("div");
       d.className = "wf-item" + (w.id === selectedId ? " sel" : "");
-      d.innerHTML = `<span><span class="idx">${i + 1}.</span> ${w.name}</span><span class="kind">${KIND_NAMES[w.kind] || ""}</span>`;
+      d.innerHTML = `<span><span class="idx">${i + 1}.</span> ${esc(w.name)}</span><span class="kind">${KIND_NAMES[w.kind] || ""}</span>`;
       d.onclick = () => selectWorkflow(w.id);
       el.appendChild(d);
     });
@@ -281,6 +287,7 @@ function measureVidDur(entry) {
   const v = document.createElement("video");
   v.preload = "metadata";
   v.onloadedmetadata = () => { entry.dur = Math.round(v.duration); renderFiles(); };
+  v.onerror = () => { entry.dur = 0; renderFiles(); };  // 读不出时置 0，提交时能拦下提示
   v.src = entry.dataUrl;
 }
 
@@ -578,6 +585,7 @@ function renderFiles() {
     audios.forEach((f, i) => al.appendChild(makeAudChip(i)));
   });
   document.querySelectorAll(".js-vid-list").forEach(vl => {
+    stopMedia(vl);          // 先停掉正在播放的参考视频，避免移除后仍在后台解码发声
     vl.innerHTML = "";
     videos.forEach((f, i) => vl.appendChild(makeVidPrev(i)));
   });
@@ -625,6 +633,7 @@ function refImageUrls() {
 // 已组装好 payload 的提交出口：生成页 submit() 与画布 API 节点共用；返回是否提交成功
 async function submitPayload(payload, btnEl) {
   const goBtn = btnEl || btn;
+  if (goBtn.disabled) return false;  // 提交中（或其它入口已在提交）直接拦截，防止重复计费提交
   goBtn.disabled = true;
   setStatus("提交中...");
   let ok = false;
@@ -644,6 +653,11 @@ async function submitPayload(payload, btnEl) {
 async function submit(promptOverride, btnEl) {
   const w = wf(); if (!w) { setStatus("请选择工作流", "error"); return; }
   saveSettings();
+  // 动作迁移按参考视频时长计费：元数据未读出（dur 为空/0）时提交会按 0 秒计，先拦下
+  if (w.kind === "vidref" && !(videos[0] && videos[0].dur > 0)) {
+    setStatus(videos[0] ? "视频时长读取中或读取失败，请稍候重试" : "请先添加参考视频", "error");
+    return;
+  }
   const promptText = (promptOverride !== undefined ? promptOverride : $("prompt").value).trim();
   const seedStr = $("seed").value.trim();
   let seed = null;
@@ -709,7 +723,7 @@ function renderTasks(tasks) {
 }
 
 function makeTaskItem(t) {
-  const [label, color] = TASK_STATUS[t.status] || [t.status, "var(--text-dim)"];
+  const [label, color] = TASK_STATUS[t.status] || [esc(t.status), "var(--text-dim)"];
   const d = document.createElement("div");
   d.className = "task-item";
   d.innerHTML =
@@ -752,35 +766,30 @@ function makeTaskItem(t) {
 // 点击已完成任务：在下方预览区展示结果；
 // 图片点击可放大浏览（←/→ 在本次结果的图片间切换）
 function previewTask(t) {
+  const pv = $("preview");
+  if (!pv) return;
+  stopMedia(pv);
+  pv.innerHTML = "";
   const imgs = [];
-  ["preview"].forEach(id => {
-    const pv = $(id);
-    if (!pv) return;
-    pv.innerHTML = "";
-    (t.files || []).forEach(f => {
-      const name = fileName(f);   // t.files 存的是绝对路径，URL 只能取文件名部分
-      let zoomIdx = -1;
-      if (FILE_BASE && /\.(png|jpg|jpeg|webp)$/i.test(name)) {
-        if (id === "preview") {   // 放大浏览列表只建一份，两个预览区共用
-          zoomIdx = imgs.length;
-          imgs.push({ name, dataUrl: FILE_BASE + encodeURIComponent(name) });
-        } else {
-          zoomIdx = imgs.findIndex(x => x.name === name);
-        }
+  (t.files || []).forEach(f => {
+    const name = fileName(f);   // t.files 存的是绝对路径，URL 只能取文件名部分
+    let zoomIdx = -1;
+    if (FILE_BASE && /\.(png|jpg|jpeg|webp)$/i.test(name)) {
+      zoomIdx = imgs.length;
+      imgs.push({ name, dataUrl: FILE_BASE + encodeURIComponent(name) });
+    }
+    if (FILE_BASE) {
+      const el = makeMediaEl(FILE_BASE + encodeURIComponent(name));
+      if (zoomIdx >= 0) {
+        el.style.cursor = "zoom-in";
+        el.onclick = () => pvOpenList(imgs, zoomIdx);
       }
-      if (FILE_BASE) {
-        const el = makeMediaEl(FILE_BASE + encodeURIComponent(name));
-        if (zoomIdx >= 0) {
-          el.style.cursor = "zoom-in";
-          el.onclick = () => pvOpenList(imgs, zoomIdx);
-        }
-        pv.appendChild(el);
-      }
-      const fd = document.createElement("div");
-      fd.className = "file";
-      fd.textContent = f;
-      pv.appendChild(fd);
-    });
+      pv.appendChild(el);
+    }
+    const fd = document.createElement("div");
+    fd.className = "file";
+    fd.textContent = f;
+    pv.appendChild(fd);
   });
   setStatus(`预览 ${t.id} 的生成结果`);
 }
@@ -793,10 +802,14 @@ async function clearFinishedTasks() {
 
 // 清空队列；运行中的任务无法中断会保留
 async function clearAllTasks() {
-  const r = JSON.parse(await window.goClearAllTasks());
-  let msg = `已清除 ${r.removed} 个任务`;
-  if (r.running > 0) msg += `，${r.running} 个运行中的任务保留`;
-  setStatus(msg, "ok");
+  try {
+    const r = JSON.parse(await window.goClearAllTasks());
+    let msg = `已清除 ${r.removed} 个任务`;
+    if (r.running > 0) msg += `，${r.running} 个运行中的任务保留`;
+    setStatus(msg, "ok");
+  } catch (e) {
+    setStatus("清空队列失败: " + (e && e.message || e), "error");
+  }
 }
 
 // ---------- 预设 ----------

@@ -20,9 +20,27 @@ function ncChanged() {
   ncDrawLinks();
   clearTimeout(ncSaveTimer);
   ncSaveTimer = setTimeout(() => {
-    window.goSaveCanvas(ncSerialize());
+    window.goSaveCanvas(ncSerialize()).catch(() => {});
   }, 400);
 }
+
+// 文本输入专用入口：按键级高频变更时，重算输出/重绘连线做 120ms 防抖合并
+//（写盘仍走 400ms 防抖；节点文本已同步进 n.text，防抖只影响预览刷新时机）
+let ncUiTimer = 0;
+function ncTextChanged() {
+  clearTimeout(ncUiTimer);
+  ncUiTimer = setTimeout(() => { ncUpdateOutputs(); ncDrawLinks(); }, 120);
+  clearTimeout(ncSaveTimer);
+  ncSaveTimer = setTimeout(() => {
+    window.goSaveCanvas(ncSerialize()).catch(() => {});
+  }, 400);
+}
+
+// 关窗前把还在防抖窗口内的修改立即落盘（beforeunload 里绑定调用不保证完成，尽力而为）
+window.addEventListener("beforeunload", () => {
+  clearTimeout(ncSaveTimer);
+  if (window.goSaveCanvas) window.goSaveCanvas(ncSerialize()).catch(() => {});
+});
 
 // 规范化外部数据（启动恢复 / 导入文件共用）；结构不合法返回 null
 function ncNormalize(d) {
@@ -195,7 +213,7 @@ async function ncImport() {
 
 // ---------- 左侧节点库：点击添加到视口中心，或拖上画布落点添加 ----------
 
-// 节点库折叠开关：收起时左侧只剩细条按钮（与右侧抽屉交互一致，状态记忆到 ncStore）
+// 节点库折叠开关：收起时左侧只剩细条按钮（与右侧抽屉交互一致，状态记忆到 settings.json 的 cv 袋）
 function ncLibSetOpen(open) {
   $("cvLib").classList.toggle("hidden", !open);
   const t = $("cvLibToggle");
@@ -298,6 +316,14 @@ function ncCtxMenu(e) {
   ]);
 }
 
+// 应用记忆中的画布 UI 状态（节点库/抽屉开合、抽屉标签页）。设置随平台目录异步加载，
+// 因此除本模块初始化时调用一次外，main.js 在 initPlatforms 完成后会再调一次以应用真实值
+function ncApplyUiState() {
+  ncLibSetOpen(ncStore.getItem("cvLibOpen") !== "0");
+  ncDrawerSetTab(ncStore.getItem("cvDrTab") || "preset");
+  ncDrawerSetOpen(ncStore.getItem("cvDrOpen") !== "0");
+}
+
 // ---------- 初始化 ----------
 window.addEventListener("DOMContentLoaded", async () => {
   await ncRestore();
@@ -312,7 +338,6 @@ window.addEventListener("DOMContentLoaded", async () => {
   ncRenderLib();
   // 左侧节点库：向左折叠 / 展开（细条按钮常驻，状态记忆与右侧抽屉同一套）
   $("cvLibToggle").onclick = () => ncLibSetOpen($("cvLib").classList.contains("hidden"));
-  ncLibSetOpen(ncStore.getItem("cvLibOpen") !== "0");
   // 右侧抽屉：开关 / 标签页 / 搜索 / 资产类型筛选
   $("cvDrawerToggle").onclick = () => ncDrawerSetOpen($("cvDrawer").classList.contains("hidden"));
   $("cvDrTabPreset").onclick = () => ncDrawerSetTab("preset");
@@ -323,8 +348,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     $("cvDrKind").querySelectorAll(".cv-dr-kind").forEach(x => x.classList.toggle("on", x === k));
     ncRenderDrawer();
   });
-  ncDrawerSetTab(ncDrTab);
-  ncDrawerSetOpen(ncStore.getItem("cvDrOpen") !== "0");
+  ncApplyUiState();
   ncLoadDock();
   if (!$("cvPanel").classList.contains("hidden")) ncEnsureLf();
 
@@ -371,6 +395,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       box.classList.remove("panning");
       box.removeEventListener("pointermove", move);
       box.removeEventListener("pointerup", up);
+      box.removeEventListener("pointercancel", up);
       if (!moved) {
         ncSel.clear();
         if (ncLinkSel) { ncLinkSel = null; ncDrawLinks(); }
@@ -380,6 +405,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     };
     box.addEventListener("pointermove", move);
     box.addEventListener("pointerup", up);
+    box.addEventListener("pointercancel", up);   // 系统级取消（Alt+Tab 等）也要收尾，否则平移状态残留
   });
   // 悬停连线时显示 pointer 光标，提示可点选/拖动
   box.addEventListener("pointermove", e => {

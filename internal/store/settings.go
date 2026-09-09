@@ -22,6 +22,9 @@ type UISettings struct {
 	// 模块化生成页跨启动记忆：模块内容与各预设名称框
 	ModModules map[string]string `json:"mod_modules"`
 	ModNames   map[string]string `json:"mod_names"`
+	// 画布 UI 状态键值袋（节点库/抽屉开合、标签页、分组折叠；前端整袋读写，
+	// 合并式 Update 对 map 字段是整袋替换，前端以内存态 CV_STATE 为权威）
+	Cv map[string]string `json:"cv,omitempty"`
 }
 
 type SettingsStore struct {

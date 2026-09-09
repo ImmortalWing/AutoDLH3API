@@ -156,6 +156,7 @@ func (q *Queue) Retry(id string) (string, error) {
 			Prompt:       t.Prompt,
 			Status:       Queued,
 			Cost:         calcCost(t.WfID, t.kind, t.input.Duration, t.input.Resolution, now),
+			Src:          t.Src, // 保留来源标记，画布 API 节点重试后结果仍能回传到原节点
 			CreatedAt:    now.Format("2006-01-02 15:04:05"),
 			input:        t.input,
 			params:       t.params,

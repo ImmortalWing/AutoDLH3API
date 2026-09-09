@@ -1,15 +1,13 @@
-// 节点画布 · 右侧抽屉：提示词预设 + 资产库（标签页 + 搜索 + 类型筛选，可折叠，状态尽量记忆）。
+// 节点画布 · 右侧抽屉：提示词预设 + 资产库（标签页 + 搜索 + 类型筛选，可折叠，状态跨启动记忆）。
 // 顶层 NC_PRESET_GROUP_ORDER 依赖 nc-nodes.js 的 NC_LIB_GROUPS，注入顺序必须在其后。
-// ---------- 右侧抽屉：提示词预设 + 资产库（标签页 + 搜索 + 类型筛选，可折叠，状态尽量记忆） ----------
-// WebView2 里 UI 主路径走本地回环 HTTP（真实源，localStorage 可用但端口随机、不跨启动持久），
-// SetHtml 回退路径是不透明源（访问 localStorage 直接抛 SecurityError，顶层抛错=整个模块报废），
-// 因此先探测一次，不可用时降级为会话内内存态
-const ncStore = (() => {
-  try { localStorage.getItem("cvDrProbe"); return localStorage; } catch (e) {
-    const m = {};
-    return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); } };
-  }
-})();
+// ---------- 右侧抽屉：提示词预设 + 资产库（标签页 + 搜索 + 类型筛选，可折叠，状态跨启动记忆） ----------
+// UI 状态持久化到 settings.json 的 cv 键值袋（CV_STATE，util.js；由 loadPlatform 载入、
+// main.js 初始化末段经 ncApplyUiState 应用）。不用 localStorage：http 源端口随机不跨启动持久，
+// SetHtml 回退路径访问即抛 SecurityError
+const ncStore = {
+  getItem: k => (k in CV_STATE ? CV_STATE[k] : null),
+  setItem: (k, v) => cvStateSet(k, v),
+};
 // 预设 module → 节点类型（旧的模块预设键映射到对应节点；新存的直接用节点类型作 module）
 const NC_MOD2NODE = {
   subject_definitions: "subject", retention_analysis: "retention", summary: "summary",
@@ -168,7 +166,7 @@ function ncRenderDrawerAssets(list, q) {
     d.appendChild(th);
     const meta = el("div", "cv-dr-ameta");
     meta.appendChild(el("div", "cv-dr-aname", a.name));
-    meta.appendChild(el("div", "cv-pmod", ASSET_KIND_NAMES[a.kind] || a.kind));
+    meta.appendChild(el("div", "cv-pmod", ASSET_KIND_NAMES[a.kind] || a.kind || ""));
     d.appendChild(meta);
     d.draggable = true;
     d.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", JSON.stringify({ nc: "asset", id: a.id })));

@@ -151,7 +151,7 @@ function buildAssetCard(a, imgItems) {
     const body = document.createElement("div");
     body.className = "hist-body";
     body.innerHTML =
-      `<div class="wfname">${esc(a.name)}<span class="akind">${ASSET_KIND_NAMES[a.kind] || a.kind}</span></div>` +
+      `<div class="wfname">${esc(a.name)}<span class="akind">${esc(ASSET_KIND_NAMES[a.kind] || a.kind)}</span></div>` +
       `<div class="meta">${esc(a.created_at || "")}</div>`;
     card.appendChild(body);
 

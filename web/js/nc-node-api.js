@@ -114,7 +114,7 @@ function ncBuildApiBody(d, n) {
   wfSel.addEventListener("change", () => { n.cfg.wf = wfSel.value; applyWf(); ncChanged(); });
   durInp.addEventListener("change", () => { n.cfg.dur = +durInp.value || 0; ncChanged(); });
   resSel.addEventListener("change", () => { n.cfg.res = resSel.value; ncChanged(); });
-  seedInp.addEventListener("input", () => { n.cfg.seed = seedInp.value.trim(); ncChanged(); });
+  seedInp.addEventListener("input", () => { n.cfg.seed = seedInp.value.trim(); ncTextChanged(); });
 
   // 提示词预览（合并器 → 本节点的 out 口，端口对齐预览区）
   const prevWrap = el("div", "nc-prevwrap");
@@ -254,7 +254,13 @@ function ncApiDuration(n, w) {
   if (w.kind === "vidref") {
     const linked = ncApiLinkedMedia(n, "vid");
     const v = (linked && linked[0]) || videos[0];
-    return Math.round((v && v.dur) || 0);
+    const dur = Math.round((v && v.dur) || 0);
+    // 动作迁移按参考视频时长计费：元数据未读出时按 0 秒提交是错误的，拦下提示
+    if (dur <= 0) {
+      setStatus(v ? "参考视频时长读取中或读取失败，请稍候重试" : "请先添加参考视频", "error");
+      return null;
+    }
+    return dur;
   }
   const durLink = NC.links.find(l => l.to === n.id && l.port === "dur");
   if (durLink) {

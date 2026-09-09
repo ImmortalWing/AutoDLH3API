@@ -54,7 +54,8 @@ function renderPromptLib() {
     foot.appendChild(mkBtn("编辑", () => openPromptEditor(e.id), "hist-del"));
     foot.appendChild(mkBtn("删除", async () => {
       if (!(await dlgConfirm(`删除提示词"${e.name}"？`, { danger: true }))) return;
-      await window.goDeletePrompt(e.id);
+      const err = await window.goDeletePrompt(e.id);
+      if (err) { plibStatus("删除失败: " + goErr(err), "error"); return; }
       loadPromptLib();
     }, "hist-del"));
 
@@ -128,7 +129,7 @@ async function savePromptEntry() {
     image: editingImage,
     media_file: editingMediaFile
   }));
-  if (err) { plibEditMsg("保存失败: " + err); return; }
+  if (err) { plibEditMsg("保存失败: " + goErr(err)); return; }
   closePromptEditor();
   plibStatus(`已保存提示词：${name}`, "ok");
   loadPromptLib();

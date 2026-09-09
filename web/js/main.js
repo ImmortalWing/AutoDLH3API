@@ -39,6 +39,12 @@ window.addEventListener("resize", () => {
 });
 
 window.addEventListener("DOMContentLoaded", async () => {
-  await initPlatforms();
-  loadPresets();
+  // 初始化链路任一步失败（配置缺失、平台列表为空等）都要落到状态栏，避免静默瘫痪
+  try {
+    await initPlatforms();
+    if (window.ncApplyUiState) ncApplyUiState();   // 设置已载入（含 cv 袋），应用画布 UI 记忆状态
+    loadPresets();
+  } catch (e) {
+    setStatus("初始化失败: " + (e && e.message || e), "error");
+  }
 });

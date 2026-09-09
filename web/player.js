@@ -68,6 +68,7 @@
     });
     el.addEventListener("pointermove", e => { if (dragging) onSeek(frac(e)); });
     el.addEventListener("pointerup", () => { dragging = false; });
+    el.addEventListener("pointercancel", () => { dragging = false; });
     return {
       el,
       set(f) {
@@ -105,7 +106,7 @@
     box.appendChild(vSeek.el);
     box.appendChild(bar);
 
-    const toggle = () => { v.paused ? v.play() : v.pause(); };
+    const toggle = () => { if (v.paused) v.play().catch(() => {}); else v.pause(); };
     playBtn.onclick = toggle;
     v.addEventListener("click", toggle);
     v.addEventListener("play", () => { box.classList.remove("paused"); playBtn.textContent = "⏸"; });

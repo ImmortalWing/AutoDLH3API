@@ -16,6 +16,28 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// goErr 统一剥离 Go 绑定返回的错误串 "!" 前缀（约定：空串=成功/取消，"!"开头=错误，其余=成功提示）
+const goErr = r => (typeof r === "string" && r.startsWith("!")) ? r.slice(1) : r;
+
+// 画布 UI 状态键值袋（settings.json 的 cv 字段，由 gen.js loadPlatform 随 settings 载入）。
+// localStorage 不可用：http 源端口随机不跨启动持久，SetHtml 回退路径访问即抛错（见 gen.js 注释约定）
+let CV_STATE = {};
+let cvStateTimer = 0;
+function cvStateSet(k, v) {
+  CV_STATE[k] = String(v);
+  clearTimeout(cvStateTimer);
+  cvStateTimer = setTimeout(() => {
+    if (window.goSaveSettings) window.goSaveSettings(JSON.stringify({ cv: CV_STATE }));
+  }, 400);
+}
+
+// stopMedia 移除媒体元素前先行停止：被移除的 <video>/<audio> 不会自动暂停，GC 前仍在解码/发声
+function stopMedia(root) {
+  (root.querySelectorAll ? [...root.querySelectorAll("video,audio")] : []).forEach(m => {
+    try { m.pause(); m.removeAttribute("src"); m.load(); } catch (e) {}
+  });
+}
+
 // ---------- 提示词框高度自适应 + 字数统计 ----------
 function autoGrow(el) {
   el.style.height = "auto";
@@ -36,7 +58,7 @@ function ensureAudio() {
   if (!audioCtx) {
     try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
   }
-  if (audioCtx.state === "suspended") audioCtx.resume();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
 }
 window.addEventListener("pointerdown", ensureAudio);
 function beep(freq) {
@@ -95,7 +117,9 @@ function pvOpenList(items, idx) {
 }
 function pvClose() {
   $("previewMask").classList.add("hidden");
-  $("previewBox").innerHTML = "";  // 销毁播放器，停止视频解码
+  const box = $("previewBox");
+  stopMedia(box);                 // 先停掉正在播放的视频/音频
+  box.innerHTML = "";             // 再销毁播放器
   PV.drag = null;
   PV.items = null;
   PV.viewOnly = false;

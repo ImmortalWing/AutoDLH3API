@@ -17,7 +17,6 @@ let ncSaveTimer = 0;
 const NC_NODE_W = 250;
 
 const ncAccent = () => (getComputedStyle(document.body).getPropertyValue("--accent") || "#4f8cff").trim() || "#4f8cff";
-const ncTypeOf = id => (NC.nodes.find(n => n.id === id) || {}).type;
 const ncNode = id => NC.nodes.find(n => n.id === id);
 
 // ---------- 视口变换：DOM 层与 Leafer 连线组同步 ----------
@@ -207,15 +206,17 @@ function ncWireGrab(e, l) {
     const fromNode = ncNode(l.from);
     ncRender();
     ncChanged();
-    if (fromNode) ncWireStart(e, fromNode, true);   // 复用原始 pointerdown 事件接着拖
+    if (fromNode) ncWireStart(e, fromNode, l);   // 复用原始 pointerdown 事件接着拖（携带着被断开的线）
   };
   const up = () => {
     box.removeEventListener("pointermove", move);
     box.removeEventListener("pointerup", up);
+    box.removeEventListener("pointercancel", up);
     // 未拖动 = 单击选中，保持高亮
   };
   box.addEventListener("pointermove", move);
   box.addEventListener("pointerup", up);
+  box.addEventListener("pointercancel", up);
 }
 
 // 端口世界坐标：沿 offsetParent 链量到节点，再加节点位置
@@ -319,10 +320,12 @@ function ncWireNodeDrag(head, nodeEl, n) {
       nodeEl.classList.remove("dragging");
       head.removeEventListener("pointermove", move);
       head.removeEventListener("pointerup", up);
+      head.removeEventListener("pointercancel", up);
       ncChanged();
     };
     head.addEventListener("pointermove", move);
     head.addEventListener("pointerup", up);
+    head.addEventListener("pointercancel", up);   // 系统级取消也要收尾，否则卡在 dragging 态
   });
 }
 
@@ -382,7 +385,8 @@ function ncMarkMagnet(target) {
   if (ncMagnetEl) ncMagnetEl.classList.add("nc-magnet");
 }
 
-// 从输出端口开始拖线（连线类型由来源节点决定）
+// 从输出端口开始拖线（连线类型由来源节点决定）；carried 是重拖时已先从画布断开的原连线
+//（拖到空白松开=删除它；pointercancel 系统级取消=把它接回去，避免误丢线）
 function ncWireStart(e, fromNode, carried) {
   if (e.button !== 0) return;
   e.preventDefault();
@@ -392,6 +396,18 @@ function ncWireStart(e, fromNode, carried) {
   const a = ncOutPortPos(fromNode.id);
   const box = $("ncBox");
   box.setPointerCapture(e.pointerId);
+  const cleanup = () => {
+    box.removeEventListener("pointermove", move);
+    box.removeEventListener("pointerup", up);
+    box.removeEventListener("pointercancel", cancel);
+    ncMarkHot(kind, false);
+    ncMarkMagnet(null);
+    if (ncWirePath) { ncWirePath.remove(); ncWirePath = null; }
+  };
+  const cancel = () => {
+    cleanup();
+    if (carried) { NC.links.push(carried); ncRender(); ncChanged(); }   // 恢复原连线
+  };
   const move = ev => {
     if (!ncLinkGroup) return;
     if (ncWirePath) { ncWirePath.remove(); ncWirePath = null; }
@@ -401,11 +417,7 @@ function ncWireStart(e, fromNode, carried) {
     ncMarkMagnet(ncSnapPort(ev.clientX, ev.clientY, kind, fromNode.id, 32));   // 磁吸预览
   };
   const up = ev => {
-    box.removeEventListener("pointermove", move);
-    box.removeEventListener("pointerup", up);
-    ncMarkHot(kind, false);
-    ncMarkMagnet(null);
-    if (ncWirePath) { ncWirePath.remove(); ncWirePath = null; }
+    cleanup();
     // 先试磁吸（半径内最近兼容端口）；没吸上再退回精确命中（光标正下方必须正好是端口）
     let target = ncSnapPort(ev.clientX, ev.clientY, kind, fromNode.id, 32);
     if (!target) {
@@ -429,9 +441,10 @@ function ncWireStart(e, fromNode, carried) {
   };
   box.addEventListener("pointermove", move);
   box.addEventListener("pointerup", up);
+  box.addEventListener("pointercancel", cancel);
 }
 
-// 从已占用的输入端口拖出：断开最近一条连线并携带着它的来源线重新落点（落空=删除）
+// 从已占用的输入端口拖出：断开最近一条连线并携带着它的来源线重新落点（落空=删除，pointercancel=恢复）
 function ncWireDetach(e, toNode, port) {
   if (e.button !== 0) return;
   const l = [...NC.links].reverse().find(l => l.to === toNode.id && l.port === port);
@@ -440,7 +453,7 @@ function ncWireDetach(e, toNode, port) {
   e.stopPropagation();
   NC.links = NC.links.filter(x => x !== l);
   const fromNode = ncNode(l.from);
-  if (fromNode) ncWireStart(e, fromNode, true);
+  if (fromNode) ncWireStart(e, fromNode, l);
 }
 
 // ---------- 框选 ----------
@@ -462,6 +475,7 @@ function ncRubberStart(e) {
   const up = () => {
     box.removeEventListener("pointermove", move);
     box.removeEventListener("pointerup", up);
+    box.removeEventListener("pointercancel", cancel);
     const rr = rb.getBoundingClientRect();
     rb.remove();
     if (rr.width > 4 || rr.height > 4) {
@@ -473,8 +487,16 @@ function ncRubberStart(e) {
       ncRefreshSel();
     }
   };
+  // 系统级取消：只收尾（移除框选框与监听器），不做选择
+  const cancel = () => {
+    box.removeEventListener("pointermove", move);
+    box.removeEventListener("pointerup", up);
+    box.removeEventListener("pointercancel", cancel);
+    rb.remove();
+  };
   box.addEventListener("pointermove", move);
   box.addEventListener("pointerup", up);
+  box.addEventListener("pointercancel", cancel);
   move(e);
 }
 
