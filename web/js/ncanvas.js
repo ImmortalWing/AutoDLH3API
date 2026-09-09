@@ -18,6 +18,7 @@ function ncSerialize() {
 function ncChanged() {
   ncUpdateOutputs();
   ncDrawLinks();
+  ncRecordHistory();
   clearTimeout(ncSaveTimer);
   ncSaveTimer = setTimeout(() => {
     window.goSaveCanvas(ncSerialize()).catch(() => {});
@@ -30,10 +31,91 @@ let ncUiTimer = 0;
 function ncTextChanged() {
   clearTimeout(ncUiTimer);
   ncUiTimer = setTimeout(() => { ncUpdateOutputs(); ncDrawLinks(); }, 120);
+  ncRecordHistory();
   clearTimeout(ncSaveTimer);
   ncSaveTimer = setTimeout(() => {
     window.goSaveCanvas(ncSerialize()).catch(() => {});
   }, 400);
+}
+
+// ---------- 撤销/重做：整画布快照栈（防抖 500ms 合并连续输入/拖动），上限 50 步 ----------
+// 只覆盖当前画布，切换画布时重置基线（ncHistoryReset）
+let ncUndoStack = [], ncRedoStack = [], ncLastSnap = "", ncHistTimer = 0;
+const NC_HIST_MAX = 50;
+const ncSnapshot = () => JSON.stringify(NC);
+
+// 把防抖窗口内的待记变更立即落栈（撤销/重做前必须先 flush，否则基线错位）
+function ncFlushHistory() {
+  if (!ncHistTimer) return;
+  clearTimeout(ncHistTimer);
+  ncHistTimer = 0;
+  const s = ncSnapshot();
+  if (s === ncLastSnap) return;
+  if (ncLastSnap) {
+    ncUndoStack.push(ncLastSnap);
+    if (ncUndoStack.length > NC_HIST_MAX) ncUndoStack.shift();
+  }
+  ncRedoStack = [];   // 任何新变更都使重做栈失效
+  ncLastSnap = s;
+}
+function ncRecordHistory() {
+  clearTimeout(ncHistTimer);
+  ncHistTimer = setTimeout(ncFlushHistory, 500);
+}
+// 恢复/新建/切换画布后重置：当前内容成为撤销基线，两栈清空
+function ncHistoryReset() {
+  clearTimeout(ncHistTimer);
+  ncHistTimer = 0;
+  ncUndoStack = [];
+  ncRedoStack = [];
+  ncLastSnap = ncSnapshot();
+}
+// 恢复快照：原地替换 NC 各字段（NC_LIST 里存的是同一对象引用，不能整体换对象）；
+// ncChanged 会重算/重绘/写盘，且因快照等于 ncLastSnap 不会再入栈
+function ncRestoreSnap(s) {
+  const d = JSON.parse(s);
+  NC.pan = d.pan; NC.zoom = d.zoom; NC.nodes = d.nodes; NC.links = d.links;
+  ncSel.clear();
+  ncLinkSel = null;
+  ncRender();
+  ncChanged();
+}
+function ncUndo() {
+  ncFlushHistory();
+  if (!ncUndoStack.length) { setStatus("没有可撤销的操作"); return; }
+  ncRedoStack.push(ncSnapshot());
+  ncLastSnap = ncUndoStack.pop();
+  ncRestoreSnap(ncLastSnap);
+  setStatus(`已撤销（还可撤销 ${ncUndoStack.length} 步）`);
+}
+function ncRedo() {
+  ncFlushHistory();
+  if (!ncRedoStack.length) { setStatus("没有可重做的操作"); return; }
+  ncUndoStack.push(ncSnapshot());
+  ncLastSnap = ncRedoStack.pop();
+  ncRestoreSnap(ncLastSnap);
+  setStatus("已重做");
+}
+
+// 复制所选节点（Ctrl+D）：原位错开 28px，选区内部的连线一起复制
+function ncDuplicateSel() {
+  if (!ncSel.size) { setStatus("先框选或点选要复制的节点"); return; }
+  const idMap = new Map();
+  const copies = [...ncSel].map(n => {
+    const c = ncAddNode(n.type, n.x + 28, n.y + 28, n.text);
+    c.ref = n.ref;
+    c.refh = n.refh || "";
+    if (n.cfg) c.cfg = JSON.parse(JSON.stringify(n.cfg));
+    idMap.set(n.id, c.id);
+    return c;
+  });
+  NC.links.filter(l => idMap.has(l.from) && idMap.has(l.to))
+    .forEach(l => NC.links.push({ id: ncLinkId(), from: idMap.get(l.from), to: idMap.get(l.to), port: l.port }));
+  ncSel.clear();
+  copies.forEach(c => ncSel.add(c));
+  ncRender();
+  ncChanged();
+  setStatus(`已复制 ${copies.length} 个节点`, "ok");
 }
 
 // 关窗前把还在防抖窗口内的修改立即落盘（beforeunload 里绑定调用不保证完成，尽力而为）
@@ -54,6 +136,7 @@ function ncNormalize(d) {
         if (legacy) text = text ? legacy + "\n" + text : legacy;
       }
       return { id: n.id, seq: n.seq || 0, type: n.type, x: +n.x || 0, y: +n.y || 0, text, ref: n.ref || 0,
+        refh: typeof n.refh === "string" ? n.refh : "",   // 参考文件的内容哈希绑定（旧数据无此字段，靠 n.ref 序号回落）
         cfg: n.cfg && typeof n.cfg === "object" ? n.cfg : undefined };   // API 节点的参数（wf/dur/res/seed）
     });
   const has = id => nodes.some(n => n.id === id);
@@ -149,6 +232,7 @@ function ncSwitchCanvas(id) {
   NC = e.data;
   ncSel.clear();
   ncLinkSel = null;
+  ncHistoryReset();   // 撤销栈只覆盖当前画布：切换即换基线，避免把别的画布的旧快照恢复进来
   ncRender();
   ncRenderTabs();
   ncChanged();
@@ -167,6 +251,10 @@ function cvMenuFile(e) {
 function cvMenuEdit(e) {
   const r = e.currentTarget.getBoundingClientRect();
   ctxMenu(r.left, r.bottom + 4, [
+    { label: "撤销 (Ctrl+Z)", disabled: !ncUndoStack.length, fn: ncUndo },
+    { label: "重做 (Ctrl+Y)", disabled: !ncRedoStack.length, fn: ncRedo },
+    { label: "复制所选节点 (Ctrl+D)", disabled: !ncSel.size, fn: ncDuplicateSel },
+    "-",
     { label: "追加基础套装（一套已连线的常用节点）", fn: () => ncStarter(false) },
     { label: "整理布局", disabled: !NC.nodes.length, fn: ncAutoLayout },
     "-",
@@ -238,18 +326,19 @@ function ncRenderLib() {
       item.draggable = true;
       item.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", t));
       item.onclick = () => {
-        // 点击：加到当前视口中心，逐次错开
+        // 点击：加到当前视口中心，逐次错开；附近有兼容输入口时自动接线（落成即接入管线）
         const r = $("ncBox").getBoundingClientRect();
         const p = ncToWorld(r.left + r.width / 2, r.top + r.height / 2);
         const off = (NC.nodes.length % 5) * 24;
-        ncAddNode(t, p.x - NC_NODE_W / 2 + off, p.y - 20 + off);
+        const n = ncAddNode(t, p.x - NC_NODE_W / 2 + off, p.y - 20 + off);
         ncRender();
         ncChanged();
+        ncAutoLink(n);
       };
       lib.appendChild(item);
     });
   });
-  lib.appendChild(el("div", "cv-lib-hint", "点击加到视口中心；拖上画布放到指定位置；双击空白或右键也可添加。单击连线选中高亮，按住拖到空白处松开即断开"));
+  lib.appendChild(el("div", "cv-lib-hint", "点击加到视口中心；拖上画布放到指定位置；双击空白或右键也可添加。单击连线选中（Delete/双击断开），空输入口可反向拖线；Ctrl+Z 撤销 · Ctrl+D 复制所选"));
 }
 
 // ---------- 右键菜单 / 双击加节点 ----------
@@ -257,7 +346,11 @@ function ncAddMenu(x, y) {
   const p = ncToWorld(x, y);
   const items = Object.keys(NC_TYPES).map(t => ({
     label: "＋ " + NC_TYPES[t].label,
-    fn: () => { ncAddNode(t, p.x - NC_NODE_W / 2, p.y - 20); ncRender(); ncChanged(); }
+    fn: () => {
+      const n = ncAddNode(t, p.x - NC_NODE_W / 2, p.y - 20);
+      ncRender(); ncChanged();
+      ncAutoLink(n);   // 附近有兼容输入口时自动接线
+    }
   }));
   items.push("-");
   items.push({ label: "整理布局", disabled: !NC.nodes.length, fn: ncAutoLayout });
@@ -373,9 +466,10 @@ window.addEventListener("DOMContentLoaded", async () => {
       return;
     }
     if (!NC_TYPES[raw]) return;
-    ncAddNode(raw, p.x - NC_NODE_W / 2, p.y - 20);
+    const n = ncAddNode(raw, p.x - NC_NODE_W / 2, p.y - 20);
     ncRender();
     ncChanged();
+    ncAutoLink(n);   // 落点附近有兼容输入口时自动接线
   });
   // 拖空白平移；Shift+拖框选；点在连线上则选中/拖动连线
   box.addEventListener("pointerdown", e => {
@@ -430,14 +524,29 @@ window.addEventListener("DOMContentLoaded", async () => {
   }, { passive: false });
   box.addEventListener("dblclick", e => {
     if (e.target.closest(".nc-node")) return;
+    // 双击连线 = 断开；双击空白 = 添加节点菜单
+    const wp = ncToWorld(e.clientX, e.clientY);
+    const wl = ncHitLink(wp.x, wp.y);
+    if (wl) {
+      NC.links = NC.links.filter(x => x !== wl);
+      if (ncLinkSel === wl) ncLinkSel = null;
+      ncRender();
+      ncChanged();
+      setStatus("已断开连线");
+      return;
+    }
     ncAddMenu(e.clientX, e.clientY);
   });
   box.addEventListener("contextmenu", ncCtxMenu);
-  // Delete 删除框选节点或选中的连线（焦点在输入框时不触发）
+  // Delete 删除框选节点或选中的连线；Ctrl+Z/Y 撤销重做；Ctrl+D 复制所选（焦点在输入框时不触发，让位原生编辑）
   document.addEventListener("keydown", e => {
-    if (e.key !== "Delete") return;
     if ($("cvPanel").classList.contains("hidden")) return;
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    const k = (e.key || "").toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) { e.preventDefault(); ncUndo(); return; }
+    if ((e.ctrlKey || e.metaKey) && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); ncRedo(); return; }
+    if ((e.ctrlKey || e.metaKey) && k === "d") { e.preventDefault(); ncDuplicateSel(); return; }
+    if (e.key !== "Delete") return;
     if (ncSel.size) {
       [...ncSel].forEach(ncDelNode);
       ncSel.clear();
@@ -450,4 +559,5 @@ window.addEventListener("DOMContentLoaded", async () => {
       ncChanged();
     }
   });
+  ncHistoryReset();   // 撤销基线 = 启动恢复后的初始内容
 });

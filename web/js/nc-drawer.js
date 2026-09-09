@@ -206,9 +206,10 @@ function ncSpawnPreset(p, pos) {
     const off = (NC.nodes.length % 5) * 24;
     pos = { x: c.x - NC_NODE_W / 2 + off, y: c.y - 20 + off };
   }
-  ncAddNode(type, pos.x, pos.y, p.content);
+  const n = ncAddNode(type, pos.x, pos.y, p.content);
   ncRender();
   ncChanged();
+  ncAutoLink(n);   // 附近有兼容输入口（如合并器对应分组端口）时自动接线
   setStatus(`已生成「${NC_TYPES[type].label}」节点：${p.name}`, "ok");
 }
 
@@ -250,15 +251,19 @@ function ncAddRefNode(kind, name, dataUrl, pos) {
     const last = images[images.length - 1];
     const n = ncAddNode("character", pos.x - NC_NODE_W / 2, pos.y - 20, "");
     n.ref = fix && last.slot ? last.slot : images.length;
+    n.refh = refHash(last);
     ncRender();
     ncChanged();
+    ncAutoLink(n);   // 附近有兼容输入口（如主体定义）时自动接线
     setStatus(`已插入参考图并生成「人物」节点：${name}`, "ok");
     return;
   }
   const list = kind === "aud" ? audios : videos;
   const n = ncAddNode(kind === "aud" ? "refaud" : "refvid", pos.x - NC_NODE_W / 2, pos.y - 20, "");
   n.ref = list.length;
+  n.refh = refHash(list[list.length - 1]);
   ncRender();
   ncChanged();
+  ncAutoLink(n);
   setStatus(`已插入参考${ASSET_KIND_NAMES[kind]}并生成节点：${name}`, "ok");
 }

@@ -28,8 +28,17 @@ function loadCanvas(opts = {}) {
     localStorage: storage,
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     console, setTimeout, clearTimeout, queueMicrotask, Date, Math, JSON, Promise,
-    // 媒体节点绑定的是生成页参考列表（gen.js 全局）；$ 在 ncMediaEntry 图片槽位分支里探测 fixPos 开关
+    // 媒体节点绑定的是生成页参考列表（gen.js 全局）；$ 在 ncResolveRef 图片槽位分支里探测 fixPos 开关
     images: [], audios: [], videos: [], $: () => null,
+    // gen.js 的参考文件内容哈希（测试用简化实现，同内容必同哈希）
+    refHash: f => {
+      if (f._h) return f._h;
+      let h = 0;
+      const s = f.dataUrl || "";
+      for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+      f._h = "h" + h.toString(36) + "." + s.length.toString(36);
+      return f._h;
+    },
     // util.js 的画布 UI 状态键值袋（settings.json 的 cv 字段）
     CV_STATE: {}, cvStateSet: (k, v) => { sandbox.CV_STATE[k] = String(v); },
   };
@@ -39,7 +48,7 @@ function loadCanvas(opts = {}) {
 ;globalThis.__t = {
   NC_TYPES, NC_PORTS, NC_MERGER_ACCEPT, NC_PORT_NAMES,
   ncNormalize, ncSerialize, ncNodeText, ncPortText, ncBuildPrompt, ncMerger,
-  ncAccepts, ncNodeTypeOfMod, NC_MOD_LABEL, ncMediaEntry, ncApiLinkedMedia,
+  ncAccepts, ncNodeTypeOfMod, NC_MOD_LABEL, ncMediaEntry, ncApiLinkedMedia, ncResolveRef,
   getImages: () => images, getAudios: () => audios, getVideos: () => videos,
   getNC: () => NC, setNC: d => { NC = d; },
   getList: () => NC_LIST, setList: (l, id) => { NC_LIST = l; ncActiveId = id; NC = l.find(e => e.id === id).data; },
@@ -212,9 +221,37 @@ test("ncAccepts: API 节点的媒体口只收同类媒体节点，参数口规�
   assert.ok(!T.ncAccepts(a, "img", "subject"));  // 不收文本节点
   assert.ok(!T.ncAccepts(a, "out", "img"));      // 提示词口仍只收合并器
   assert.ok(T.ncAccepts(a, "dur", "param"));
+  assert.ok(T.ncAccepts(a, "res", "param"));
+  assert.ok(T.ncAccepts(a, "seed", "param"));    // seed 口也走参数节点
+  assert.ok(!T.ncAccepts(a, "seed", "img"));
   assert.ok(!T.ncAccepts(a, "dur", "img"));
   const r = mkNode("refimg", "", { id: "r" });
   assert.ok(!T.ncAccepts(r, "in", "img"));       // 媒体节点自身不收线
+});
+
+// ---------- 内容哈希绑定（ncResolveRef / ncMediaEntry 的 refh 优先、序号回落） ----------
+
+test("ncMediaEntry: refh 哈希绑定在列表重排后仍命中同一文件", () => {
+  T.getAudios().push({ name: "a.mp3", dataUrl: "data:audio/mpeg;base64,x" }, { name: "b.wav", dataUrl: "data:audio/wav;base64,yy" });
+  const n = mkNode("refaud", "", { id: "r1", ref: 2 });
+  assert.equal(T.ncMediaEntry(n).name, "b.wav");
+  assert.ok(n.refh);   // 序号回落命中后已升级为哈希绑定
+  // 模拟列表重排/前插：原第 2 项变成第 3 项，序号绑定会漂，哈希不会
+  T.getAudios().unshift({ name: "c.mp3", dataUrl: "data:audio/mpeg;base64,zzz" });
+  assert.equal(T.ncMediaEntry(n).name, "b.wav");
+});
+
+test("ncMediaEntry: refh 与 ref 都没有时未绑定；refh 找不到时按 ref 序号回落", () => {
+  T.getAudios().push({ name: "a.mp3", dataUrl: "data:audio/mpeg;base64,x" });
+  assert.equal(T.ncMediaEntry(mkNode("refaud", "", { ref: 0 })), null);
+  // 旧画布迁移前：refh 指向不在列表里的内容，ref=1 仍能兜底
+  assert.equal(T.ncMediaEntry(mkNode("refaud", "", { ref: 1, refh: "hnotfound.0" })).name, "a.mp3");
+});
+
+test("ncNormalize: refh 字段透传，非法值归一为字符串", () => {
+  const d = T.ncNormalize({ nodes: [mkNode("refimg", "", { id: "r", ref: 1, refh: "habc.1" }), { id: "x", type: "refaud", x: 0, y: 0, refh: 42 }] });
+  assert.equal(d.nodes[0].refh, "habc.1");
+  assert.equal(d.nodes[1].refh, "");
 });
 
 // ---------- 媒体输入节点：绑定与连线收集 ----------

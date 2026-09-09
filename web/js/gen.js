@@ -631,6 +631,19 @@ function matchNow() {
   setStatus(`已匹配：${target.name}`);
 }
 
+// ---------- 参考文件内容标识（画布节点按它绑定，删图/重排/重启后重新加载都能找回同一文件） ----------
+// dataUrl 全文哈希对大视频太慢：采样 首/中/尾 各 1MB + 全长，FNV-1a；结果缓存在条目 _h 上
+function refHash(f) {
+  if (f._h) return f._h;
+  const s = f.dataUrl || "", n = s.length, CH = 1 << 20;
+  let h = 0x811c9dc5;
+  const mix = str => { for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } };
+  if (n <= CH * 3) mix(s);
+  else { mix(s.slice(0, CH)); const m = (n - CH) >> 1; mix(s.slice(m, m + CH)); mix(s.slice(-CH)); }
+  f._h = "h" + h.toString(36) + "." + n.toString(36);
+  return f._h;
+}
+
 // ---------- 提交 ----------
 // 固定位置开启时按槽位号发送，删除腾出的空位用空串占位（后端跳过空串但保留 ref_image_N 的下标）；
 // 画布上的 AutoDL API 节点也复用这份参考图顺序

@@ -257,7 +257,7 @@ function ncRefreshSel() {
 
 function ncNodeEl(n) {
   const t = NC_TYPES[n.type];
-  const d = el("div", "nc-node" + (t.merger ? " nc-merger" : "") + (t.output ? " nc-output" : "") + (t.api ? " nc-api" : ""));
+  const d = el("div", "nc-node " + (NC_TYPE_GROUP[n.type] || "") + (t.merger ? " nc-merger" : "") + (t.output ? " nc-output" : "") + (t.api ? " nc-api" : ""));
   n._el = d;
   d.style.left = n.x + "px";
   d.style.top = n.y + "px";
@@ -337,7 +337,7 @@ function ncAccepts(node, portName, kind) {
   if (node.type === "output") return portName === "out" && kind === "out";
   if (node.type === "api") {
     if (portName === "out") return kind === "out";            // 提示词：只能来自合并器
-    if (portName === "dur" || portName === "res") return kind === "param";   // 时长/分辨率：来自参数节点
+    if (portName === "dur" || portName === "res" || portName === "seed") return kind === "param";   // 时长/分辨率/seed：来自参数节点
     return portName === kind && (kind === "img" || kind === "aud" || kind === "vid");   // 媒体口：来自对应媒体节点，可多条
   }
   if (node.type === "merger") return (NC_MERGER_ACCEPT[portName] || []).includes(kind);
@@ -375,15 +375,17 @@ function ncSnapPort(clientX, clientY, kind, excludeId, radiusPx) {
   return best;
 }
 
-// 磁吸预览：给即将吸附的端口加高亮（一次只标一个）
+// 磁吸预览：给即将吸附的端口加高亮（一次只标一个；直接传端口元素，输入/输出口通用）
 let ncMagnetEl = null;
-function ncMarkMagnet(target) {
-  const el = target && target.node._el ? target.node._el.querySelector(`.nc-in[data-port="${target.port}"]`) : null;
+function ncMarkMagnet(el) {
   if (el === ncMagnetEl) return;
   if (ncMagnetEl) ncMagnetEl.classList.remove("nc-magnet");
   ncMagnetEl = el;
   if (ncMagnetEl) ncMagnetEl.classList.add("nc-magnet");
 }
+
+// 单值输入口（提示词/时长/分辨率/seed）：同口只保留一条连线
+const NC_SINGLE_PORTS = ["out", "dur", "res", "seed"];
 
 // 从输出端口开始拖线（连线类型由来源节点决定）；carried 是重拖时已先从画布断开的原连线
 //（拖到空白松开=删除它；pointercancel 系统级取消=把它接回去，避免误丢线）
@@ -414,7 +416,8 @@ function ncWireStart(e, fromNode, carried) {
     const b = ncToWorld(ev.clientX, ev.clientY);
     ncWirePath = new LeaferUI.Path({ path: ncBezier(a, b), stroke: ncAccent(), strokeWidth: 2, dashPattern: [6, 4] });
     ncLinkGroup.add(ncWirePath);
-    ncMarkMagnet(ncSnapPort(ev.clientX, ev.clientY, kind, fromNode.id, 32));   // 磁吸预览
+    const t = ncSnapPort(ev.clientX, ev.clientY, kind, fromNode.id, 32);
+    ncMarkMagnet(t && t.node._el ? t.node._el.querySelector(`.nc-in[data-port="${t.port}"]`) : null);   // 磁吸预览
   };
   const up = ev => {
     cleanup();
@@ -428,8 +431,8 @@ function ncWireStart(e, fromNode, carried) {
       if (dropNode && portEl) target = { node: dropNode, port: portEl.dataset.port };
     }
     if (target && target.node.id !== fromNode.id && ncAccepts(target.node, target.port, kind)) {
-      // 输出/API 节点的单值输入口只保留一条（提示词/时长/分辨率各一）；API 的媒体口与合并器、聚合节点的输入端口可多条（顺序=数组顺序）
-      if (target.port === "out" || target.port === "dur" || target.port === "res")
+      // 输出/API 节点的单值输入口只保留一条（提示词/时长/分辨率/seed 各一）；API 的媒体口与合并器、聚合节点的输入端口可多条（顺序=数组顺序）
+      if (NC_SINGLE_PORTS.includes(target.port))
         NC.links = NC.links.filter(l => !(l.to === target.node.id && l.port === target.port));
       NC.links.push({ id: ncLinkId(), from: fromNode.id, to: target.node.id, port: target.port });
       ncRender();
@@ -444,16 +447,125 @@ function ncWireStart(e, fromNode, carried) {
   box.addEventListener("pointercancel", cancel);
 }
 
-// 从已占用的输入端口拖出：断开最近一条连线并携带着它的来源线重新落点（落空=删除，pointercancel=恢复）
+// 从已占用的输入端口拖出：断开最近一条连线并携带着它的来源线重新落点（落空=删除，pointercancel=恢复）；
+// 端口空着时 = 反向拖线：从输入口出发找来源输出端口
 function ncWireDetach(e, toNode, port) {
   if (e.button !== 0) return;
   const l = [...NC.links].reverse().find(l => l.to === toNode.id && l.port === port);
-  if (!l) return;
+  if (!l) { ncWireReverse(e, toNode, port); return; }
   e.preventDefault();
   e.stopPropagation();
   NC.links = NC.links.filter(x => x !== l);
   const fromNode = ncNode(l.from);
   if (fromNode) ncWireStart(e, fromNode, l);
+}
+
+// 反向拖线的目标端口高亮：能连到 (toNode, port) 的输出端口点亮，其余淡出
+function ncMarkHotOut(toNode, port, on) {
+  document.querySelectorAll(".nc-port.nc-out").forEach(p => {
+    const nodeEl = p.closest(".nc-node");
+    const node = nodeEl && NC.nodes.find(x => x._el === nodeEl);
+    const match = node && node.id !== toNode.id && ncAccepts(toNode, port, ncKindOf(node));
+    p.classList.toggle("nc-hot", on && !!match);
+    p.classList.toggle("nc-cold", on && !match);
+  });
+}
+
+// 反向拖线的磁吸：半径 radiusPx（屏幕像素）内最近、且能连到 (toNode, port) 的输出端口
+function ncSnapOutPort(clientX, clientY, toNode, port, radiusPx) {
+  const r = radiusPx / NC.zoom;
+  const wp = ncToWorld(clientX, clientY);
+  let best = null, bestD = r;
+  NC.nodes.forEach(n => {
+    if (n.id === toNode.id || !n._el) return;
+    if (!ncAccepts(toNode, port, ncKindOf(n))) return;
+    const p = n._el.querySelector(".nc-out");
+    if (!p) return;
+    const pos = ncPortWorld(n, p);
+    if (!pos) return;
+    const d = Math.hypot(pos.x - wp.x, pos.y - wp.y);
+    if (d < bestD) { bestD = d; best = n; }
+  });
+  return best;
+}
+
+// 从空输入端口反向拖线：光标端到来源输出端口（落空=无事发生，不删任何线）
+function ncWireReverse(e, toNode, port) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  ncMarkHotOut(toNode, port, true);
+  const b = ncInPortPos(toNode.id, port);
+  const box = $("ncBox");
+  box.setPointerCapture(e.pointerId);
+  const cleanup = () => {
+    box.removeEventListener("pointermove", move);
+    box.removeEventListener("pointerup", up);
+    box.removeEventListener("pointercancel", cancel);
+    ncMarkHotOut(toNode, port, false);
+    ncMarkMagnet(null);
+    if (ncWirePath) { ncWirePath.remove(); ncWirePath = null; }
+  };
+  const cancel = () => cleanup();
+  const move = ev => {
+    if (!ncLinkGroup || !b) return;
+    if (ncWirePath) { ncWirePath.remove(); ncWirePath = null; }
+    const a = ncToWorld(ev.clientX, ev.clientY);
+    ncWirePath = new LeaferUI.Path({ path: ncBezier(a, b), stroke: ncAccent(), strokeWidth: 2, dashPattern: [6, 4] });
+    ncLinkGroup.add(ncWirePath);
+    const t = ncSnapOutPort(ev.clientX, ev.clientY, toNode, port, 32);
+    ncMarkMagnet(t && t._el ? t._el.querySelector(".nc-out") : null);   // 磁吸预览
+  };
+  const up = ev => {
+    cleanup();
+    // 先试磁吸；没吸上再退回精确命中（光标正下方正好是输出口）
+    let from = ncSnapOutPort(ev.clientX, ev.clientY, toNode, port, 32);
+    if (!from) {
+      const t = document.elementFromPoint(ev.clientX, ev.clientY);
+      const portEl = t && t.closest && t.closest(".nc-port.nc-out");
+      const nodeEl = portEl && portEl.closest(".nc-node");
+      const n = nodeEl && NC.nodes.find(x => x._el === nodeEl);
+      if (n && ncAccepts(toNode, port, ncKindOf(n))) from = n;
+    }
+    if (!from) return;
+    if (NC_SINGLE_PORTS.includes(port))
+      NC.links = NC.links.filter(l => !(l.to === toNode.id && l.port === port));
+    NC.links.push({ id: ncLinkId(), from: from.id, to: toNode.id, port });
+    ncRender();
+    ncChanged();
+  };
+  box.addEventListener("pointermove", move);
+  box.addEventListener("pointerup", up);
+  box.addEventListener("pointercancel", cancel);
+}
+
+// 新节点落成后自动接线：半径 280（世界单位）内找最近的兼容空闲输入端口，把本节点的输出连过去；
+// 没接上就当普通新节点，不打扰。返回是否接上了线
+function ncAutoLink(n) {
+  const t = NC_TYPES[n.type];
+  if (!t || t.output) return false;   // 输出类节点没有输出口
+  const kind = ncKindOf(n);
+  const a = ncOutPortPos(n.id);
+  if (!a) return false;
+  let best = null, bestD = 280;
+  NC.nodes.forEach(m => {
+    if (m === n || !m._el) return;
+    m._el.querySelectorAll(".nc-port.nc-in").forEach(p => {
+      if (!p.offsetParent || !ncAccepts(m, p.dataset.port, kind)) return;
+      const port = p.dataset.port;
+      if (NC_SINGLE_PORTS.includes(port) && NC.links.some(l => l.to === m.id && l.port === port)) return;
+      const pos = ncPortWorld(m, p);
+      if (!pos) return;
+      const d = Math.hypot(pos.x - a.x, pos.y - a.y);
+      if (d < bestD) { bestD = d; best = { node: m, port }; }
+    });
+  });
+  if (!best) return false;
+  NC.links.push({ id: ncLinkId(), from: n.id, to: best.node.id, port: best.port });
+  ncRender();
+  ncChanged();
+  setStatus(`已自动连线 →「${NC_TYPES[best.node.type].label}」`, "ok");
+  return true;
 }
 
 // ---------- 框选 ----------

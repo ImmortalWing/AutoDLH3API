@@ -468,7 +468,14 @@
     position: absolute; z-index: 2; width: 250px; box-sizing: border-box;
     display: flex; flex-direction: column; gap: 5px; padding: 7px 9px;
     background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: 8px;
+    border-left: 3px solid transparent;   /* 分组色条（g-*），选中态不受影响 */
   }
+  /* 节点分组着色：与左侧节点库分组一一对应 */
+  .nc-node.g-src { border-left-color: #4f8cff; }     /* 素材：蓝 */
+  .nc-node.g-struct { border-left-color: #9b7bff; }  /* 结构：紫 */
+  .nc-node.g-ref { border-left-color: #2aa198; }     /* 参考：青 */
+  .nc-node.g-param { border-left-color: #e6a23c; }   /* 参数：琥珀 */
+  .nc-node.g-hub { border-left-color: var(--warn); } /* 枢纽 */
   .nc-node.dragging { opacity: .88; z-index: 4; }
   .nc-node.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .nc-node.unlinked { opacity: .62; }
@@ -512,9 +519,11 @@
   }
   .nc-port:hover, .nc-port.nc-hot { box-shadow: 0 0 0 3px var(--accent); }
   .nc-port.nc-cold { opacity: .25; }   /* 拖线时不兼容的端口淡出 */
-  /* 拖线磁吸：半径内即将吸附的端口放大高亮 */
+  /* 拖线磁吸：半径内即将吸附的端口放大高亮（输入口带 translateY 定位，放大时要保留） */
   .nc-port { transition: box-shadow .1s ease, transform .1s ease; }
-  .nc-port.nc-in.nc-magnet { box-shadow: 0 0 0 4px var(--ok); transform: translateY(-50%) scale(1.35); }
+  .nc-port.nc-magnet { box-shadow: 0 0 0 4px var(--ok); }
+  .nc-port.nc-in.nc-magnet { transform: translateY(-50%) scale(1.35); }
+  .nc-port.nc-out.nc-magnet { transform: scale(1.35); }
   .nc-out { right: -7px; top: 13px; }
   .nc-port.nc-in { left: -7px; top: 50%; transform: translateY(-50%); }
   /* 合并器 */

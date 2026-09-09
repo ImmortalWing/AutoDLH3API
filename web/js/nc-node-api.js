@@ -64,6 +64,11 @@ function ncBuildApiBody(d, n) {
   d.appendChild(resRow);
 
   const seedRow = el("div", "nc-field");
+  const seedPort = el("span", "nc-port nc-in");
+  seedPort.dataset.port = "seed";
+  seedPort.title = "输入：参数节点（整数；连线后覆盖下方输入框）";
+  seedPort.addEventListener("pointerdown", e => ncWireDetach(e, n, "seed"));
+  seedRow.appendChild(seedPort);
   seedRow.appendChild(el("span", "nc-flabel", "Seed"));
   const seedInp = document.createElement("input");
   seedInp.type = "text";
@@ -177,7 +182,9 @@ async function ncApiSubmit(n) {
   if (!text && w.kind !== "lipsync" && w.kind !== "vidref" && !(await dlgConfirm("提示词为空，仍要提交吗？"))) return;
   let seed = null;
   if (w.kind === "vidref" || w.kind === "multi" || w.kind === "multiaudio") {
-    const s = (n._seedInp.value || "").trim();
+    // 连线值优先于本地输入框（ncUpdateOutputs 里连线时已禁用本地框并回显连线值）
+    const seedLink = NC.links.find(l => l.to === n.id && l.port === "seed");
+    const s = (seedLink ? (ncNodeText(ncNode(seedLink.from)) || "") : (n._seedInp.value || "")).trim();
     if (s !== "") {
       seed = Number(s);
       if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); return; }

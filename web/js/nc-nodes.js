@@ -48,6 +48,11 @@ const NC_LIB_GROUPS = [
   ["枢纽", ["merger", "output", "outvid", "api"]],
 ];
 
+// 节点类型 → 分组样式类（节点卡片左侧色条，与节点库分组一一对应）
+const NC_GROUP_CLS = ["g-src", "g-struct", "g-ref", "g-param", "g-hub"];
+const NC_TYPE_GROUP = {};
+NC_LIB_GROUPS.forEach(([, types], gi) => types.forEach(t => NC_TYPE_GROUP[t] = NC_GROUP_CLS[gi]));
+
 // ---------- 组装（供输出节点复用） ----------
 // 节点文本：带输入端口的节点（人物/主体定义）沿输入链递归合成——自己的文本在前，输入节点的文本在后；
 // 兼容旧版人物节点的 fields 结构化字段。
@@ -136,13 +141,16 @@ function ncUpdateOutputs() {
     n._text = text;
     const durLink = NC.links.find(l => l.to === n.id && l.port === "dur");
     const resLink = NC.links.find(l => l.to === n.id && l.port === "res");
-    if (durLink || resLink) {
+    const seedLink = NC.links.find(l => l.to === n.id && l.port === "seed");
+    if (durLink || resLink || seedLink) {
       if (durLink) {
         const raw = (ncNodeText(ncNode(durLink.from)) || "").trim();
         const num = parseFloat(raw);
         n._durInp.disabled = true;
         n._durInp.value = isFinite(num) ? String(num) : "";
         n._durInp.title = `时长由参数节点连线控制：${raw || "（空）"}`;
+      } else if (n._durInp.disabled) {   // 只有部分口连线时，没连的口恢复本地编辑
+        n._durInp.disabled = false; n._durInp.title = "";
       }
       if (resLink) {
         const raw = (ncNodeText(ncNode(resLink.from)) || "").trim();
@@ -155,10 +163,24 @@ function ncUpdateOutputs() {
         }
         n._resSel.disabled = true;
         n._resSel.title = `分辨率由参数节点连线控制：${raw || "（空）"}`;
+      } else if (n._resSel.disabled) {
+        n._resSel.disabled = false; n._resSel.title = "";
+        if (n._applyWf) n._applyWf();   // 恢复分辨率选项列表
       }
-    } else if (n._durInp.disabled || n._resSel.disabled) {
+      if (seedLink) {
+        const raw = (ncNodeText(ncNode(seedLink.from)) || "").trim();
+        n._seedInp.disabled = true;
+        if (n._seedInp.value !== raw) n._seedInp.value = raw;
+        n._seedInp.title = `Seed 由参数节点连线控制：${raw || "（空）"}`;
+      } else if (n._seedInp.disabled) {
+        n._seedInp.disabled = false; n._seedInp.title = "";
+        n._seedInp.value = n.cfg.seed || "";   // 恢复本地值（连线期间被回显覆盖）
+      }
+    } else if (n._durInp.disabled || n._resSel.disabled || n._seedInp.disabled) {
       n._durInp.disabled = false; n._durInp.title = "";
       n._resSel.disabled = false; n._resSel.title = "";
+      n._seedInp.disabled = false; n._seedInp.title = "";
+      n._seedInp.value = n.cfg.seed || "";
       if (n._applyWf) n._applyWf();   // 从连线回到本地控件：按工作流恢复选项与数值
     }
     // 媒体输入口：回显各类已连入的参考文件名（未连的类沿用生成页参考列表）
@@ -205,17 +227,22 @@ function ncBuildSourceBody(d, n, t) {
       images.forEach((f, i) => {
         const no = fix && f.slot ? f.slot : i + 1;
         const op = document.createElement("option");
-        op.value = no;
+        op.value = refHash(f);   // 选项值是内容哈希：重排/删图后绑定不漂移
         op.textContent = `图${no} · ${f.name}`;
         sel.appendChild(op);
       });
-      if (n.ref && ![...sel.options].some(o => +o.value === n.ref)) n.ref = 0;   // 绑定的图已被删除：回落到未绑定（与媒体节点行为一致）
-      sel.value = n.ref || "";
-      const img = images.find((f, i) => (fix && f.slot ? f.slot : i + 1) === +sel.value);
+      const img = ncResolveRef(images, n, "img");
+      sel.value = img ? refHash(img) : "";
       thumb.style.display = img ? "" : "none";
       if (img) thumb.src = img.dataUrl;
     };
-    sel.addEventListener("change", () => { n.ref = +sel.value || 0; fillSel(); ncChanged(); });
+    sel.addEventListener("change", () => {
+      const f = images.find(x => refHash(x) === sel.value);
+      const fix = $("fixPos") && $("fixPos").checked;
+      n.refh = f ? sel.value : "";   // 显式选"不绑定"才清除哈希绑定
+      n.ref = f ? (fix && f.slot ? f.slot : images.indexOf(f) + 1) : 0;
+      fillSel(); ncChanged();
+    });
     n._fillRef = fillSel;
     fillSel();
     d.appendChild(row);
@@ -362,16 +389,24 @@ function ncOutVidRefreshAll() {
 const NC_MEDIA_LIST = { img: () => images, aud: () => audios, vid: () => videos };
 const NC_MEDIA_ACCEPT = { img: "image/*", aud: "audio/*", vid: "video/mp4,video/webm" };
 
-// 编号 → 列表项：图片跟随"固定位置"槽位号（与人物节点参考图绑定同一套编号），音频/视频按顺序号
+// 编号 → 列表项：按内容哈希（n.refh）找回绑定——删图/重排/重启后重新加载同一文件都能找回；
+// 哈希未命中（旧画布只有 n.ref 序号）时按旧规则回落，命中后顺手升级为哈希绑定。
+// 注意：暂时找不到文件时不清除 n.refh（参考列表可能还没加载），只有用户显式选"不绑定"才清
+function ncResolveRef(list, n, kind) {
+  if (n.refh) {
+    const f = list.find(x => refHash(x) === n.refh);
+    if (f) return f;
+  }
+  if (!n.ref) return null;
+  const fix = kind === "img" && $("fixPos") && $("fixPos").checked;
+  const f = list.find((x, i) => (fix && x.slot ? x.slot : i + 1) === n.ref) || null;
+  if (f) n.refh = refHash(f);
+  return f;
+}
+
 function ncMediaEntry(n) {
   const kind = NC_TYPES[n.type].media;
-  const list = NC_MEDIA_LIST[kind]();
-  if (!n.ref) return null;
-  if (kind === "img") {
-    const fix = $("fixPos") && $("fixPos").checked;
-    return list.find((f, i) => (fix && f.slot ? f.slot : i + 1) === n.ref) || null;
-  }
-  return list[n.ref - 1] || null;
+  return ncResolveRef(NC_MEDIA_LIST[kind](), n, kind);
 }
 
 // 刷新所有媒体/人物节点的绑定下拉（参考列表在生成页变动、资产弹层插入后调用）
@@ -396,15 +431,14 @@ function ncBuildMediaBody(d, n, t) {
     list.forEach((f, i) => {
       const no = kind === "img" ? (fix && f.slot ? f.slot : i + 1) : i + 1;
       const op = document.createElement("option");
-      op.value = no;
+      op.value = refHash(f);   // 选项值是内容哈希：重排/删除后绑定不漂移
       op.textContent = `${kindName}${no} · ${f.name}`;
       sel.appendChild(op);
     });
-    if (![...sel.options].some(o => +o.value === n.ref)) n.ref = 0;   // 绑定项已被删除：回落到未绑定
-    sel.value = n.ref || "";
+    const f = ncResolveRef(list, n, kind);
+    sel.value = f ? refHash(f) : "";
     prevRow.innerHTML = "";
-    const f = ncMediaEntry(n);
-    if (!f) { prevRow.appendChild(el("span", "nc-media-empty", "未绑定——从下方添加或选择参考" + kindName)); return; }
+    if (!f) { prevRow.appendChild(el("span", "nc-media-empty", (n.refh ? "绑定文件尚未加载——到生成页加载对应预设/参考后自动恢复" : "未绑定——从下方添加或选择参考" + kindName))); return; }
     if (kind === "img") {
       const img = document.createElement("img");
       img.src = f.dataUrl;
@@ -421,7 +455,14 @@ function ncBuildMediaBody(d, n, t) {
     }
     prevRow.appendChild(el("span", "nc-media-name", f.name + (f.dur ? `（${f.dur}秒）` : "")));
   };
-  sel.addEventListener("change", () => { n.ref = +sel.value || 0; fillSel(); ncChanged(); });
+  sel.addEventListener("change", () => {
+    const list = NC_MEDIA_LIST[kind]();
+    const f = list.find(x => refHash(x) === sel.value);
+    const fix = kind === "img" && $("fixPos") && $("fixPos").checked;
+    n.refh = f ? sel.value : "";   // 显式选"不绑定"才清除哈希绑定
+    n.ref = f ? (fix && f.slot ? f.slot : list.indexOf(f) + 1) : 0;
+    fillSel(); ncChanged();
+  });
   sel.addEventListener("pointerdown", e => e.stopPropagation());
   n._fillRef = fillSel;
   fillSel();
@@ -444,6 +485,7 @@ function ncBuildMediaBody(d, n, t) {
       const last = list[list.length - 1];
       const fix = kind === "img" && $("fixPos") && $("fixPos").checked;
       n.ref = fix && last.slot ? last.slot : list.length;
+      n.refh = refHash(last);   // 哈希绑定：后续增删重排参考列表不影响本节点
       fillSel();
       ncChanged();
       setStatus(`已添加并绑定参考${kindName}：${f.name}`, "ok");
