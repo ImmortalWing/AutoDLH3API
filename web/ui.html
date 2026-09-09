@@ -569,6 +569,12 @@
     color: var(--text-dim); border: 1px solid var(--border); border-radius: 5px; background: var(--bg-input);
   }
   .cv-dr-tab.on { border-color: var(--accent); color: var(--accent-text); background: var(--accent-bg); }
+  /* 抽屉"新建预设"按钮：仅预设标签页显示（ncDrawerSetTab 控制） */
+  .cv-dr-add {
+    flex-shrink: 0; width: 26px; text-align: center; padding: 4px 0; font-size: 13px; cursor: pointer; user-select: none;
+    color: var(--accent-text); border: 1px solid var(--accent); border-radius: 5px; background: var(--accent-bg);
+  }
+  .cv-dr-add:hover { border-color: var(--accent-hover); }
   #cvDrSearch {
     margin-top: 6px; width: 100%; box-sizing: border-box; padding: 5px 8px;
     font-size: 12px; font-family: inherit; color: var(--text);
@@ -893,6 +899,7 @@
         <div class="cv-dr-tabs">
           <span class="cv-dr-tab on" id="cvDrTabPreset">提示词预设</span>
           <span class="cv-dr-tab" id="cvDrTabAsset">资产库</span>
+          <span class="cv-dr-add" id="cvDrAdd" title="新建提示词预设">＋</span>
         </div>
         <input id="cvDrSearch" type="text" placeholder="搜索名称 / 内容…">
         <div class="cv-dr-kinds" id="cvDrKind" style="display:none">
@@ -1046,7 +1053,9 @@
   <!-- ========== 画布预设编辑弹层 ========== -->
   <div id="ncPresetEditMask" class="modal-mask hidden">
     <div class="modal">
-      <b>编辑预设</b>
+      <b id="ncPresetEditTitle">编辑预设</b>
+      <label for="ncPresetEditType" id="ncPresetEditTypeLabel">分组（节点类型）</label>
+      <select id="ncPresetEditType"></select>
       <label for="ncPresetEditName">名称</label>
       <input id="ncPresetEditName" placeholder="预设名称">
       <label for="ncPresetEditContent">预设内容</label>

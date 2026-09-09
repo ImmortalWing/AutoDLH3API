@@ -42,6 +42,7 @@ function ncDrawerSetTab(tab) {
   $("cvDrTabPreset").classList.toggle("on", tab === "preset");
   $("cvDrTabAsset").classList.toggle("on", tab === "asset");
   $("cvDrKind").style.display = tab === "asset" ? "" : "none";
+  $("cvDrAdd").style.display = tab === "preset" ? "" : "none";   // 新建预设按钮只在预设标签页出现
   ncRenderDrawer();
 }
 
@@ -114,32 +115,52 @@ function ncDrawerPresetEl(p) {
 }
 
 // ---------- 预设编辑弹层：改名称/内容；改名时保存新条目后删除旧条目（Save 按 模块+名称 覆盖） ----------
-let ncPresetEditOld = null;
+// 可承载文本预设的节点类型：枢纽（合并器/输出/输出视频）、API、参数与媒体节点不收文本预设
+const NC_PRESET_TYPES = Object.keys(NC_TYPES).filter(t => {
+  const c = NC_TYPES[t];
+  return !c.merger && !c.output && !c.api && !c.outvid && !c.media && t !== "param";
+});
+
+let ncPresetEditOld = null;   // null = 新建模式
+// p 为 null 时打开新建模式：多一个"分组（节点类型）"下拉，保存时按所选分组新建条目
 function ncOpenPresetEditor(p) {
   ncPresetEditOld = p;
-  $("ncPresetEditName").value = p.name;
-  $("ncPresetEditContent").value = p.content;
+  const isNew = !p;
+  $("ncPresetEditTitle").textContent = isNew ? "新建预设" : "编辑预设";
+  const typeSel = $("ncPresetEditType");
+  $("ncPresetEditTypeLabel").style.display = isNew ? "" : "none";
+  typeSel.style.display = isNew ? "" : "none";
+  if (isNew && !typeSel.options.length) {
+    NC_PRESET_TYPES.forEach(t => {
+      const o = document.createElement("option");
+      o.value = t; o.textContent = NC_TYPES[t].label;
+      typeSel.appendChild(o);
+    });
+  }
+  $("ncPresetEditName").value = p ? p.name : "";
+  $("ncPresetEditContent").value = p ? p.content : "";
   $("ncPresetEditMask").classList.remove("hidden");
   $("ncPresetEditName").focus();
 }
 function ncClosePresetEditor() { $("ncPresetEditMask").classList.add("hidden"); }
 async function ncSavePresetEdit() {
   const old = ncPresetEditOld;
-  if (!old) return;
+  const isNew = !old;
+  const module = isNew ? $("ncPresetEditType").value : old.module;
   const name = ($("ncPresetEditName").value || "").trim();
   const content = $("ncPresetEditContent").value;
   if (!name) { setStatus("预设名称不能为空", "error"); return; }
   if (!content.trim()) { setStatus("预设内容不能为空", "error"); return; }
-  if (name !== old.name) {
-    const dup = NC_PRESETS.some(x => x.module === old.module && x.name === name);
-    if (dup && !(await dlgConfirm(`同分组下已有预设「${name}」，保存将覆盖它，继续吗？`, { title: "覆盖确认", danger: true }))) return;
+  if (isNew || name !== old.name) {
+    const dup = NC_PRESETS.some(x => x.module === module && x.name === name);
+    if (dup && !(await dlgConfirm(`「${NC_MOD_LABEL(module)}」分组下已有预设「${name}」，保存将覆盖它，继续吗？`, { title: "覆盖确认", danger: true }))) return;
   }
-  const err = await window.goSaveModPreset(JSON.stringify({ module: old.module, name, content }));
+  const err = await window.goSaveModPreset(JSON.stringify({ module, name, content }));
   if (err) { setStatus("保存失败: " + err, "error"); return; }
-  if (name !== old.name) await window.goDeleteModPreset(old.module, old.name);
+  if (!isNew && name !== old.name) await window.goDeleteModPreset(old.module, old.name);
   ncClosePresetEditor();
   ncLoadDock();
-  setStatus(name !== old.name ? `已重命名预设：${old.name} → ${name}` : `已更新预设：${name}`, "ok");
+  setStatus(isNew ? `已新建预设：${name}` : name !== old.name ? `已重命名预设：${old.name} → ${name}` : `已更新预设：${name}`, "ok");
 }
 
 // 资产列表：缩略图 + 名称 + 类型；点击插入参考（图片另生成人物节点），拖上画布定点

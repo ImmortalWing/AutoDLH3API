@@ -342,6 +342,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("cvDrawerToggle").onclick = () => ncDrawerSetOpen($("cvDrawer").classList.contains("hidden"));
   $("cvDrTabPreset").onclick = () => ncDrawerSetTab("preset");
   $("cvDrTabAsset").onclick = () => ncDrawerSetTab("asset");
+  $("cvDrAdd").onclick = () => ncOpenPresetEditor(null);   // 新建提示词预设（选分组 + 填名称内容）
   $("cvDrSearch").addEventListener("input", ncRenderDrawer);
   $("cvDrKind").querySelectorAll(".cv-dr-kind").forEach(k => k.onclick = () => {
     ncDrKind = k.dataset.kind;
