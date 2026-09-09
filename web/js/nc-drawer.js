@@ -309,8 +309,9 @@ function ncDropFiles(files, pos) {
   });
 }
 
-// 参考文件 → 画布节点（资产拖入与本地文件拖入共用）：插入生成页参考列表 + 生成绑定好的节点
-//——图片→人物节点并绑定该图，音频/视频→对应参考媒体节点（pos 为空 = 视口中心）
+// 参考文件 → 画布节点（资产拖入与本地文件拖入共用）：插入生成页参考列表 + 生成绑定好的
+// 参考媒体节点（图→参考图 / 音→参考音频 / 视→参考视频），连到 API 节点的对应输入口生效；
+// pos 为空 = 视口中心
 function ncAddRefNode(kind, name, dataUrl, pos) {
   const err = addRef(kind, { name, dataUrl });
   if (err) { setStatus(err, "error"); return; }
@@ -318,24 +319,15 @@ function ncAddRefNode(kind, name, dataUrl, pos) {
     const r = $("ncBox").getBoundingClientRect();
     pos = ncToWorld(r.left + r.width / 2, r.top + r.height / 2);
   }
-  if (kind === "img") {
-    const fix = $("fixPos") && $("fixPos").checked;
-    const last = images[images.length - 1];
-    const n = ncAddNode("character", pos.x - NC_NODE_W / 2, pos.y - 20, "");
-    n.ref = fix && last.slot ? last.slot : images.length;
-    n.refh = refHash(last);
-    ncRender();
-    ncChanged();
-    ncAutoLink(n);   // 附近有兼容输入口（如主体定义）时自动接线
-    setStatus(`已插入参考图并生成「人物」节点：${name}`, "ok");
-    return;
-  }
-  const list = kind === "aud" ? audios : videos;
-  const n = ncAddNode(kind === "aud" ? "refaud" : "refvid", pos.x - NC_NODE_W / 2, pos.y - 20, "");
-  n.ref = list.length;
-  n.refh = refHash(list[list.length - 1]);
+  const list = NC_MEDIA_LIST[kind]();
+  const last = list[list.length - 1];
+  const fix = kind === "img" && $("fixPos") && $("fixPos").checked;
+  const type = { img: "refimg", aud: "refaud", vid: "refvid" }[kind];
+  const n = ncAddNode(type, pos.x - NC_NODE_W / 2, pos.y - 20, "");
+  n.ref = fix && last.slot ? last.slot : list.length;
+  n.refh = refHash(last);
   ncRender();
   ncChanged();
-  ncAutoLink(n);
+  ncAutoLink(n);   // 附近有 API 节点的对应输入口时自动接线
   setStatus(`已插入参考${ASSET_KIND_NAMES[kind]}并生成节点：${name}`, "ok");
 }

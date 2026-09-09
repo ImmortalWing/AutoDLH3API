@@ -17,8 +17,8 @@ const NC_TYPES = {
   traits:    { label: "人物特征", port: "charpart", ph: "发型/发色、妆容、体态、配饰…（正面描述，否定式约束无效）" },
   outfit:    { label: "服装", port: "charpart", ph: "服装：款式、颜色、材质与必须保持不变的部分。" },
   pose:      { label: "姿势", port: "charpart", ph: "姿势：站姿/坐姿/手势/视线方向…" },
-  character: { label: "人物", port: "character", ref: "img", accept: ["charpart"],
-               ph: "身份声明：<Subject 1> 是 <Picture 1> 中的人物……（特征/服装/姿势节点从左侧输入口连入）" },
+  character: { label: "人物", port: "character", accept: ["charpart"],
+               ph: "身份声明：<Subject 1> 是 <Picture 1> 中的人物……（特征/服装/姿势节点从左侧输入口连入；参考图绑定走「参考图」节点 → API 节点）" },
   scene:     { label: "场景", port: "detail", ph: "环境与光线：地点、时间、背景元素、灯光方向与色调。" },
   subject:   { label: "主体定义", port: "subject", accept: ["character", "charpart"],
                ph: "<Subject 1> is the actor …; preserve her face, hairstyle and outfit.（人物节点从左侧输入口连入）" },
@@ -211,42 +211,9 @@ function ncUpdateOutputs() {
   });
 }
 
-// 源节点：可选参考图绑定 + 内容输入（人物 = 结构化三字段；其余 = 自动增高文本区）
+// 源节点：内容输入（人物 = 结构化三字段；其余 = 自动增高文本区）
+// 参考文件绑定不在源节点上做——统一由媒体节点（参考图/音频/视频）连到 API 节点的对应输入口
 function ncBuildSourceBody(d, n, t) {
-  if (t.ref === "img") {
-    const row = el("div", "nc-ref");
-    const sel = document.createElement("select");
-    row.appendChild(el("span", "", "参考图"));
-    row.appendChild(sel);
-    const thumb = document.createElement("img");
-    thumb.style.display = "none";
-    row.appendChild(thumb);
-    const fillSel = () => {
-      const fix = $("fixPos") && $("fixPos").checked;
-      sel.innerHTML = '<option value="">不绑定</option>';
-      images.forEach((f, i) => {
-        const no = fix && f.slot ? f.slot : i + 1;
-        const op = document.createElement("option");
-        op.value = refHash(f);   // 选项值是内容哈希：重排/删图后绑定不漂移
-        op.textContent = `图${no} · ${f.name}`;
-        sel.appendChild(op);
-      });
-      const img = ncResolveRef(images, n, "img");
-      sel.value = img ? refHash(img) : "";
-      thumb.style.display = img ? "" : "none";
-      if (img) thumb.src = img.dataUrl;
-    };
-    sel.addEventListener("change", () => {
-      const f = images.find(x => refHash(x) === sel.value);
-      const fix = $("fixPos") && $("fixPos").checked;
-      n.refh = f ? sel.value : "";   // 显式选"不绑定"才清除哈希绑定
-      n.ref = f ? (fix && f.slot ? f.slot : images.indexOf(f) + 1) : 0;
-      fillSel(); ncChanged();
-    });
-    n._fillRef = fillSel;
-    fillSel();
-    d.appendChild(row);
-  }
   if (t.fields) {
     if (!n.fields) n.fields = {};
     t.fields.forEach(([k, label, ph]) => {
@@ -409,7 +376,7 @@ function ncMediaEntry(n) {
   return ncResolveRef(NC_MEDIA_LIST[kind](), n, kind);
 }
 
-// 刷新所有媒体/人物节点的绑定下拉（参考列表在生成页变动、资产弹层插入后调用）
+// 刷新所有媒体节点的绑定下拉（参考列表在生成页变动、资产弹层插入后调用）
 function ncRefreshRefBindings() {
   NC.nodes.forEach(n => { if (n._fillRef) n._fillRef(); });
 }

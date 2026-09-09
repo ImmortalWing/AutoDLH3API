@@ -280,7 +280,7 @@ function openAssetPicker(kind) {
 
 function closeAssetPicker() {
   $("assetPickerMask").classList.add("hidden");
-  // 弹层里插入的参考文件进了生成页列表：画布上媒体/人物节点的绑定下拉需要刷新（函数由节点画布模块定义）
+  // 弹层里插入的参考文件进了生成页列表：画布上媒体节点的绑定下拉需要刷新（函数由节点画布模块定义）
   if (window.ncRefreshRefBindings) ncRefreshRefBindings();
 }
 
