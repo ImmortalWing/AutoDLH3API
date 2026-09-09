@@ -734,7 +734,10 @@
     <div id="promptBox">
       <label id="promptLabel" for="prompt">提示词</label>
       <textarea id="prompt" rows="3"></textarea>
-      <div id="promptCount">共 0 字</div>
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <button class="add-btn" style="padding:2px 10px;font-size:12px" onclick="showQuickPrompts()" title="从提示词库选一条插入到光标处">插入提示词</button>
+        <div id="promptCount" style="margin-top:0">共 0 字</div>
+      </div>
     </div>
 
     <div class="row" id="durResRow">
@@ -908,9 +911,11 @@
 
   <!-- ========== 历史记录面板 ========== -->
   <div id="historyPanel" class="hidden">
-    <div style="display:flex;align-items:center;justify-content:space-between">
-      <div id="histTotal"></div>
-      <button class="add-btn" onclick="openOutputDir()">打开输出目录</button>
+    <div style="display:flex;align-items:center;gap:8px">
+      <div id="histTotal" style="margin-top:0;flex-shrink:0"></div>
+      <input id="histFilter" placeholder="搜索历史（提示词 / 工作流 / 状态）…" oninput="renderHistoryFilter()" style="flex:1;min-width:0;padding:5px 8px;font-size:12px">
+      <button class="add-btn" style="flex-shrink:0" onclick="clearAllHistory()">清空记录</button>
+      <button class="add-btn" style="flex-shrink:0" onclick="openOutputDir()">打开输出目录</button>
     </div>
     <div class="hist-grid" id="histGrid"></div>
   </div>
@@ -996,6 +1001,20 @@
       <div id="plibPresetList" style="margin-top:10px;max-height:50vh;overflow-y:auto"></div>
       <div class="mfoot">
         <button class="add-btn" onclick="$('plibPresetMask').classList.add('hidden')">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 生成页"插入提示词"：提示词库速选弹层，点一条插入到提示词框光标处 -->
+  <div id="plibQuickMask" class="modal-mask hidden">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <b>插入提示词</b>
+        <input id="plibQuickFilter" placeholder="搜索…" oninput="renderQuickPrompts()" style="flex:1;max-width:220px;padding:5px 8px;font-size:12px">
+      </div>
+      <div id="plibQuickList" style="margin-top:10px;max-height:50vh;overflow-y:auto"></div>
+      <div class="mfoot">
+        <button class="add-btn" onclick="$('plibQuickMask').classList.add('hidden')">关闭</button>
       </div>
     </div>
   </div>

@@ -87,6 +87,18 @@ func (s *HistoryStore) Delete(taskID string) (entry HistoryEntry, ok bool) {
 	return entry, false
 }
 
+// Clear 清空全部历史记录（生成文件保留），返回清除条数
+func (s *HistoryStore) Clear() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.Entries)
+	if n > 0 {
+		s.Entries = nil
+		s.saveLocked()
+	}
+	return n
+}
+
 func (s *HistoryStore) JSON() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -99,6 +99,55 @@ func imageDims(path string) (int, int) {
 // Dir 返回资产文件目录（供本地静态服务挂载）
 func (s *AssetStore) Dir() string { return s.dir }
 
+// resultExtMime 生成结果文件扩展名 → MIME（确定性映射，专供 ImportFile；
+// 不复用 extToMime：.mp4 在 mimeToExt 里同时对应 audio/mp4 与 video/mp4，map 遍历顺序不定）
+var resultExtMime = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+	".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac",
+	".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/mp4",
+}
+
+// ImportFile 把已有文件（通常是输出目录里的生成结果）收进资产库：
+// 读内容按哈希命名落盘（相同内容自动去重），已在库（同内容）时直接返回原条目
+func (s *AssetStore) ImportFile(srcPath string) (*AssetEntry, error) {
+	ext := strings.ToLower(filepath.Ext(srcPath))
+	mime := resultExtMime[ext]
+	if mime == "" {
+		return nil, fmt.Errorf("不支持的文件类型: %s", ext)
+	}
+	b, err := os.ReadFile(srcPath)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(b)
+	e := AssetEntry{
+		ID:        fmt.Sprintf("a%x", time.Now().UnixNano()),
+		Name:      filepath.Base(srcPath),
+		Kind:      kindFromMime(mime),
+		File:      fmt.Sprintf("%x%s", sum[:10], ext),
+		Mime:      mime,
+		CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
+	}
+	if e.Kind == AssetImg {
+		e.W, e.H = imageDims(srcPath)
+	}
+	fp := filepath.Join(s.dir, e.File)
+	if _, err := os.Stat(fp); err != nil {
+		if err := os.WriteFile(fp, b, 0o644); err != nil {
+			return nil, err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, old := range s.Assets {
+		if old.File == e.File {
+			return &old, nil // 同内容已在库，不重复建条目
+		}
+	}
+	s.Assets = append([]AssetEntry{e}, s.Assets...)
+	return &e, s.saveLocked()
+}
+
 // kindFromMime 按 MIME 归类资产类型
 func kindFromMime(mime string) string {
 	switch {

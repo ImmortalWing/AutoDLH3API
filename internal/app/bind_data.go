@@ -38,6 +38,25 @@ func (a *App) bindData(w webview.WebView) {
 		return history.JSON()
 	})
 
+	// 清空全部历史记录（生成文件保留），返回清除条数
+	w.Bind("goClearHistory", func() int {
+		return history.Clear()
+	})
+
+	// 把输出目录里的生成结果文件收进资产库（历史卡片"存为资产"）。
+	// 只接受文件名（取 Base 后拼到输出目录），杜绝路径穿越到输出目录之外
+	w.Bind("goSaveAssetFile", func(name string) string {
+		base := filepath.Base(strings.TrimSpace(name))
+		if base == "." || base == string(filepath.Separator) || base == "" {
+			return "!文件名不能为空"
+		}
+		fp := filepath.Join(a.Cfg.OutDir, base)
+		if _, err := assets.ImportFile(fp); err != nil {
+			return "!" + err.Error()
+		}
+		return ""
+	})
+
 	// 删除历史条目；delFiles 为真时同时删除其生成文件。
 	// 仅允许删除位于输出目录内的文件，防止伪造的历史记录删到任意路径。
 	// 先删文件再删记录：文件删除失败时记录保留，用户可重试，避免文件变孤儿

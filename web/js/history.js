@@ -1,20 +1,39 @@
-// 历史记录模块：瀑布流卡片渲染（分批懒加载）/ 回填参数到生成页 / 打开输出目录
+// 历史记录模块：瀑布流卡片渲染（分批懒加载）/ 搜索筛选 / 回填参数到生成页 / 打开输出目录
 
 const HIST_PAGE = 12;  // 每批渲染的卡片数
 let histEntries = [];  // 全量记录
+let histList = [];     // 过滤后的当前视图（histFilter 搜索词）
 let histShown = 0;     // 已渲染条数
 let histTotalCost = 0; // 累计消费（元）
 
+const HIST_STATUS_KW = { SUCCESS: "成功", FAILED: "失败" };
+
+// 搜索词匹配：提示词 / 工作流名 / 状态（中文关键词也能命中状态）
+function histMatch(e, kw) {
+  if (!kw) return true;
+  return (e.prompt || "").toLowerCase().includes(kw)
+    || (e.wf_name || "").toLowerCase().includes(kw)
+    || (e.status || "").toLowerCase().includes(kw)
+    || (HIST_STATUS_KW[e.status] || "").includes(kw);
+}
+
 async function loadHistory() {
-  const grid = $("histGrid");
   try { histEntries = JSON.parse(await window.goGetHistory()) || []; } catch (e) { histEntries = []; }
   histTotalCost = histEntries.reduce((s, e) => s + (e.cost || 0), 0);
   $("histTotal").textContent = `累计消费 ¥${histTotalCost.toFixed(2)}`;
+  renderHistoryFilter();
+}
+
+// 按搜索词重建当前视图（加载与输入搜索词共用）
+function renderHistoryFilter() {
+  const grid = $("histGrid");
+  const kw = ($("histFilter").value || "").trim().toLowerCase();
+  histList = histEntries.filter(e => histMatch(e, kw));
   grid.innerHTML = "";
   grid._cards = [];
   histShown = 0;
-  if (!histEntries.length) {
-    grid.innerHTML = '<div class="hist-empty">暂无生成记录</div>';
+  if (!histList.length) {
+    grid.innerHTML = `<div class="hist-empty">${histEntries.length ? "没有匹配的记录" : "暂无生成记录"}</div>`;
     return;
   }
   loadMoreHistory();
@@ -22,9 +41,9 @@ async function loadHistory() {
 
 // 渲染下一批卡片；内容不足一屏时继续补，保证能触发滚动加载
 function loadMoreHistory() {
-  if (histShown >= histEntries.length) return;
+  if (histShown >= histList.length) return;
   const grid = $("histGrid");
-  histEntries.slice(histShown, histShown + HIST_PAGE).forEach(e => grid._cards.push(buildHistCard(e)));
+  histList.slice(histShown, histShown + HIST_PAGE).forEach(e => grid._cards.push(buildHistCard(e)));
   histShown = grid._cards.length;
   masonryLayout(grid);
   if (document.body.scrollHeight < window.innerHeight + 200) loadMoreHistory();
@@ -73,6 +92,20 @@ function buildHistCard(e) {
   }
 
   foot.appendChild(mkBtn("再次生成", () => refillFromHistory(e), "hist-del"));
+
+  // 生成结果一键收进资产库（内容哈希去重，已收过的文件不会重复建条目）
+  if (e.status === "SUCCESS" && (e.files || []).some(f => f)) {
+    foot.appendChild(mkBtn("存为资产", async () => {
+      const files = (e.files || []).filter(Boolean);
+      let ok = 0;
+      for (const f of files) {
+        const err = await window.goSaveAssetFile(fileName(f));
+        if (!err) ok++;
+      }
+      setStatus(ok === files.length ? `已存入资产库 ${ok} 个文件` : `入库 ${ok}/${files.length} 个（其余失败或不支持的类型）`,
+        ok === files.length ? "ok" : "error");
+    }, "hist-del"));
+  }
 
   // 有生成文件时提供「打开目录」：定位到该条记录的文件在资源管理器中的位置
   if ((e.files || []).some(f => f)) {
@@ -125,4 +158,13 @@ async function refillFromHistory(e) {
 async function openOutputDir() {
   const err = await window.goOpenOutputDir();
   if (err) setStatus(err, "error");
+}
+
+// 清空全部历史记录（只删记录，output 里的生成文件保留）
+async function clearAllHistory() {
+  if (!histEntries.length) { setStatus("历史记录本来就是空的"); return; }
+  if (!(await dlgConfirm(`清空全部 ${histEntries.length} 条历史记录？\n（只删除记录，output 目录里的生成文件保留）`, { title: "清空历史记录", danger: true }))) return;
+  const n = await window.goClearHistory();
+  setStatus(`已清空 ${n} 条历史记录`, "ok");
+  loadHistory();
 }

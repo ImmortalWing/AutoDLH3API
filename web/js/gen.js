@@ -327,6 +327,19 @@ function wireDropZone(zone) {
 }
 wireDropZone($("dropZone"));
 
+// Ctrl+V 直接粘贴剪贴板里的文件为参考（截图→参考图最顺手）；
+// 只在生成页生效，剪贴板同时有文字时文字优先（粘贴到输入框不受影响）
+window.addEventListener("paste", e => {
+  if ($("genPanel").classList.contains("hidden")) return;
+  const files = [...(e.clipboardData && e.clipboardData.files || [])];
+  if (!files.length) return;
+  const inText = e.target && /INPUT|TEXTAREA/.test(e.target.tagName);
+  const hasText = (e.clipboardData.getData("text/plain") || "").length > 0;
+  if (inText && hasText) return;
+  e.preventDefault();
+  handleFileDrop({ dataTransfer: { files } });
+});
+
 
 // 固定位置：返回当前未被占用的最小槽位号（从 1 开始），删除腾出的槽位优先复用
 function nextImgSlot() {
@@ -705,7 +718,10 @@ window.onTasks = tasks => {
     if ((t.status === "SUCCESS" || t.status === "FAILED") && !terminalSeen.has(t.id)) {
       terminalSeen.add(t.id);
       beep(t.status === "SUCCESS" ? 880 : 220);
-      if (t.status === "SUCCESS") setStatus(`${t.id} 完成，已保存 ${(t.files || []).length} 个文件`, "ok");
+      if (t.status === "SUCCESS") {
+        setStatus(`${t.id} 完成，已保存 ${(t.files || []).length} 个文件`, "ok");
+        if ((t.files || []).length) previewTask(t);   // 完成即出结果预览，不用再点
+      }
       else setStatus(`${t.id} 失败: ${t.error}`, "error");
       ncApiTaskDone(t);   // 画布 API 节点提交的任务：把结果更新到连着的输出视频节点（无 src 时内部直接返回）
       if (!$("historyPanel").classList.contains("hidden")) loadHistory();
