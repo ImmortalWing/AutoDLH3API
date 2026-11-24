@@ -39,5 +39,11 @@ func HTML() string {
 		sb.Write(b)
 		sb.WriteString("\n</script>\n")
 	}
-	return strings.Replace(string(ui), "<!--APP_JS-->", sb.String(), 1)
+	out := strings.Replace(string(ui), "<!--APP_JS-->", sb.String(), 1)
+	if strings.Contains(out, "<!--APP_JS-->") {
+		// 占位符未被替换：ui.html 缺失注入锚点，页面将没有脚本且很难排查，
+		// 尽早返回错误串让装配层暴露问题（HTML 的签名决定了只能以文本报错）
+		return "ui.html missing <!--APP_JS--> anchor"
+	}
+	return out
 }

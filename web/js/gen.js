@@ -10,7 +10,10 @@ let images = [];  // {name, dataUrl}
 let audios = [];  // {name, dataUrl}
 let videos = [];  // {name, dataUrl}
 
-const KIND_NAMES = { text: "文生视频", firstlast: "首尾帧", multi: "多图", multiaudio: "多图多音频", lipsync: "对口型", tts: "语音合成", vidref: "动作迁移" };
+// 单次提交最多拆成几个任务（SenseNova 一次请求只出 1 张，count>1 按张数入队）
+const MAX_GEN = 9;
+
+const KIND_NAMES = { text: "文生视频", firstlast: "首尾帧", multi: "多图", multiaudio: "多图多音频", lipsync: "对口型", tts: "语音合成", vidref: "动作迁移", imgtext: "文生图", imgedit: "图生图" };
 
 const wf = () => CATALOG.find(w => w.id === selectedId);
 
@@ -66,6 +69,12 @@ async function loadPlatform(pid) {
   if (st.resolution && [...$("resolution").options].some(o => o.value === st.resolution)) {
     $("resolution").value = st.resolution;
   }
+  // 三个开关：watermark 默认关（无水印），润色与自修正默认开。
+  // Go 侧未保存过时返回 null，这里按「空 → 默认值」处理
+  $("watermark").checked = st.watermark === true;
+  $("promptExtend").checked = st.prompt_extend !== false;
+  $("selfCorrection").checked = st.self_correction !== false;
+  $("genCount").value = Math.min(Math.max(st.gen_count || 1, 1), MAX_GEN);
   $("fixPos").checked = !!st.fix_pos;
   settingsReady = true;
   applyTheme(st.theme);
@@ -81,11 +90,17 @@ function saveSettings() {
     prompt: $("prompt").value,
     duration: +$("duration").value || 0,
     resolution: $("resolution").value,
+    watermark: $("watermark").checked,
+    prompt_extend: $("promptExtend").checked,
+    self_correction: $("selfCorrection").checked,
+    gen_count: +$("genCount").value || 1,
     fix_pos: $("fixPos").checked,
     theme: THEME
   }));
 }
-["prompt", "duration", "resolution"].forEach(id => $(id).addEventListener("change", saveSettings));
+["prompt", "duration", "resolution", "watermark", "promptExtend", "selfCorrection", "genCount"].forEach(
+  id => $(id).addEventListener("change", saveSettings)
+);
 // 开关切换：以当前显示顺序为准重排槽位，避免编号与实际顺序脱节；开启后删除会留空位
 $("fixPos").addEventListener("change", () => {
   renumberSlots();
@@ -127,11 +142,18 @@ function renderForm() {
   $("promptLabel").textContent = k === "tts" ? "合成文本" : "提示词";
 
   const noDurRes = k === "tts" || k === "vidref";
-  $("durBox").classList.toggle("hidden", noDurRes);
+  const isImage = k === "imgtext" || k === "imgedit";
+  $("durBox").classList.toggle("hidden", noDurRes || isImage);
   $("resBox").classList.toggle("hidden", noDurRes);
+  $("optBox").classList.toggle("hidden", !isImage);
   $("seedBox").classList.toggle("hidden", !(k === "vidref" || k === "multi"));
   $("vidBox").classList.toggle("hidden", k !== "vidref");
   $("durLabel").textContent = w.dur_label || "时长（秒）";
+  // 图生图选 auto 时按主图自动适配尺寸，提示一下
+  $("resHint").textContent = isImage
+    ? (k === "imgedit" ? "选「自动」时按主图尺寸自动适配" : "尺寸需为 32 的倍数，范围 512–4096")
+    : "";
+  $("genCountHint").textContent = isImage ? "SenseNova 单次请求只出 1 张，>1 按张数拆成多个任务" : "";
 
   if (!noDurRes) {
     const dur = $("duration");
@@ -141,7 +163,10 @@ function renderForm() {
     sel.innerHTML = "";
     w.resolutions.forEach(r => {
       const o = document.createElement("option");
-      o.value = o.textContent = r;
+      o.value = r;
+      // 有比例/档位标注时显示成 "2048×2048（1:1 · 2K）"，没有就只显示尺寸
+      const tag = (w.res_labels || {})[r];
+      o.textContent = tag ? `${r.replace("x", "×")}（${tag}）` : r;
       sel.appendChild(o);
     });
     sel.value = w.resolutions.includes(prev) ? prev : w.def_res;
@@ -559,7 +584,10 @@ function matchNow() {
   else if (nI === 2) id = "minimax_h3_lightx2v";
   else id = dur > 10 ? "minimax_h3_lightx2v_v5_15s" : "minimax_h3_lightx2v_v5";
   const target = CATALOG.find(x => x.id === id);
-  if (!target) return;
+  if (!target) {
+    $("autoInfo").textContent = PLATFORM === "autodl" ? "" : "当前平台暂不支持自动匹配，请手动选择工作流";
+    return;
+  }
   if (w && (w.kind === "tts" || w.kind === "vidref")) {
     $("autoInfo").textContent = "语音合成 / 动作迁移为手动选择，不参与自动匹配";
     return;
@@ -601,6 +629,10 @@ async function submit() {
     prompt: $("prompt").value.trim(),
     duration: w.kind === "vidref" ? Math.round((videos[0] && videos[0].dur) || 0) : (+$("duration").value || w.dur_def),
     resolution: $("resolution").value,
+    watermark: $("watermark").checked,
+    prompt_extend: $("promptExtend").checked,
+    self_correction: $("selfCorrection").checked,
+    count: Math.min(Math.max(+$("genCount").value || 1, 1), MAX_GEN),
     images: imgUrls,
     audios: audios.map(f => f.dataUrl),
     videos: videos.map(f => f.dataUrl),
@@ -661,6 +693,7 @@ function renderTasks(tasks) {
     d.innerHTML =
       `<div class="trow"><span class="tseq">#${esc(t.id.replace(/^q/, ""))}</span><span class="tname">${esc(t.wf_name)}</span>` +
       `<span class="tbadge" style="color:${color};border-color:${color}">${label}</span>` +
+      `<span class="ttime" title="提交时间">${esc((t.created_at || "").slice(5))}</span>` +
       (t.elapsed ? `<span class="telapsed">${t.elapsed}s</span>` : "") +
       (t.cost > 0 ? `<span class="tcost">预估 ¥${t.cost.toFixed(2)}</span>` : "") +
       (t.status === "RUNNING" && t.remote_status ? `<span class="telapsed">${esc(t.remote_status)}</span>` : "") +
@@ -702,14 +735,17 @@ function previewTask(t) {
   pv.innerHTML = "";
   const imgs = [];
   (t.files || []).forEach(f => {
+    // 静态服务把 /files/ 映射到输出目录本身，只能用文件名，
+    // 传全路径会变成 /files/E:%5Cgithub%5C... 而 404
     const name = fileName(f);
+    const src = FILE_BASE + encodeURIComponent(name);
     let zoomIdx = -1;
     if (FILE_BASE && /\.(png|jpg|jpeg|webp)$/i.test(name)) {
       zoomIdx = imgs.length;
-      imgs.push({ name, dataUrl: FILE_BASE + encodeURIComponent(f) });
+      imgs.push({ name, dataUrl: src });
     }
     if (FILE_BASE) {
-      const el = makeMediaEl(FILE_BASE + encodeURIComponent(f));
+      const el = makeMediaEl(src);
       if (zoomIdx >= 0) {
         el.style.cursor = "zoom-in";
         el.onclick = () => pvOpenList(imgs, zoomIdx);
@@ -786,6 +822,10 @@ function buildPresetPayload(name) {
     prompt: $("prompt").value,
     duration: +$("duration").value || w.dur_def,
     resolution: $("resolution").value,
+    watermark: $("watermark").checked,
+    prompt_extend: $("promptExtend").checked,
+    self_correction: $("selfCorrection").checked,
+    count: +$("genCount").value || 1,
     fix_pos: $("fixPos").checked,
     images: images.map(f => ({ name: f.name, data_url: f.dataUrl, slot: f.slot || 0 })),
     audios: audios.map(f => ({ name: f.name, data_url: f.dataUrl })),
@@ -876,6 +916,11 @@ async function applyPreset(p) {
   if (p.resolution && [...$("resolution").options].some(o => o.value === p.resolution)) {
     $("resolution").value = p.resolution;
   }
+  // 开关：预设没记录时保持当前设置（watermark 默认关，其余默认开）
+  if (typeof p.watermark === "boolean") $("watermark").checked = p.watermark;
+  $("promptExtend").checked = typeof p.prompt_extend === "boolean" ? p.prompt_extend : $("promptExtend").checked;
+  $("selfCorrection").checked = typeof p.self_correction === "boolean" ? p.self_correction : $("selfCorrection").checked;
+  if (p.count) $("genCount").value = Math.min(Math.max(p.count, 1), MAX_GEN);
   $("fixPos").checked = !!p.fix_pos;
   images = await presetToFormList(p.images);
   // 旧预设没有记录槽位号（或槽位号重复），按顺序补齐，保留有效的空位布局

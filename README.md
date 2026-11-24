@@ -1,6 +1,6 @@
 # AutoDL 快速API 客户端
 
-AutoDL ComfyUI API 的 Windows 桌面客户端，用于提交图/文/音频生视频任务。提供 **GUI**（WebView2）与 **CLI** 两种形态，共用同一套核心包。
+MiniMax H3 生视频平台的 Windows 桌面客户端，当前支持 **AutoDL** 与 **RunningHub** 两个平台。用于提交图/文/音频生视频任务。提供 **GUI**（WebView2）与 **CLI** 两种形态，共用同一套核心包。
 
 ## 功能特性
 
@@ -45,8 +45,11 @@ go build ./... && go vet ./... && go test ./...
 1. 构建后在 exe 同目录准备 `config.json`（不存在时程序会用内嵌模板生成，token 为空）：
    ```json
    {
-     "platform": "autodl",
-     "platforms": { "autodl": { "token": "你的 AutoDL API Token" } },
+    "platform": "autodl",
+    "platforms": {
+      "autodl": { "token": "你的 AutoDL API Token" },
+      "runninghub": { "token": "你的 RunningHub API Key" }
+    },
      "workflow_id": "minimax_h3_lightx2v",
      "params": { "duration": 5, "resolution": "768p竖" },
      "poll_interval_sec": 2,
@@ -58,6 +61,31 @@ go build ./... && go vet ./... && go test ./...
    也可以直接在 GUI 设置页填写 Token，保存立即生效。
 2. 运行 `h3api-gui.exe`，拖入参考图/音频（或直接写提示词），点「生成」。
 3. 生成结果保存在 `out_dir`（默认 `output/`），可在历史记录页直接预览。
+
+## RunningHub 平台
+
+生成页左上角可切换平台。RunningHub 已收录 [H3多图参考生视频（FL2VA开源版）](https://www.runninghub.cn/call-api/api-detail/2084117309760823297?apiType=5)：
+
+1. 在 [RunningHub 控制台](https://www.runninghub.cn/call-api/bill-task) 获取 32 位 API Key，切到 RunningHub 平台后在设置页填入（或写进 `config.json` 的 `platforms.runninghub.token`）
+2. 提交时参考图会先经 RunningHub 上传接口换取临时 URL，再以 `nodeInfoList` 动态改参的方式提交工作流，完成后自动轮询下载
+
+**节点映射（node_map）**：RunningHub 靠 `nodeInfoList`（节点 ID + 输入名）改参，节点 ID 因工作流副本而异。程序内置了按官方示例布局的默认映射（提示词→`7`、参考图→`4`、时长/画幅→`6`、seed→`9`）。若实际运行报缺参数或参数不生效，请登录 RunningHub 打开该工作流记下各节点 ID，写进 `config.json` 覆盖（与默认值按键合并，只需覆盖不同的项）：
+
+```json
+"runninghub": {
+  "token": "你的 API Key",
+  "node_map": {
+    "prompt":      { "node_id": "7", "field_name": "prompt" },
+    "ref_image_0": { "node_id": "4", "field_name": "image" },
+    "ref_image_1": { "node_id": "61", "field_name": "image" },
+    "duration":    { "node_id": "6", "field_name": "duration_seconds" },
+    "resolution":  { "node_id": "6", "field_name": "aspect_ratio" },
+    "seed":        { "node_id": "9", "field_name": "seed" }
+  }
+}
+```
+
+说明：画幅取值 `9:16`/`16:9`/`1:1`；时长范围 4~15 秒；`ref_image_0..8` 对应界面上 图1~图9 的位置，用到第几张就配到第几张（未配置映射的图位会直接报错而不是静默丢图）；改完 `node_map` 需重启程序生效；结果 URL 24 小时失效，程序会在任务完成时立即下载到本地。
 
 ## 目录结构
 

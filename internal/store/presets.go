@@ -59,6 +59,11 @@ func LoadPresets(cfgDir string) *PresetStore {
 			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
 			return s
 		}
+		if isEmptyJSON(b) {
+			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
+			s.Presets = nil
+			return s
+		}
 		s.migrateLegacy()
 	}
 	return s
@@ -122,9 +127,46 @@ func (s *PresetStore) storeDataURL(dataURL string) (file, mime string, err error
 	return file, mime, os.WriteFile(fp, b, 0o644)
 }
 
+// validPresetFile 校验资产文件引用是否为受控形态（20 位小写 hex + 白名单扩展名）。
+// 防止导入/被篡改的 JSON 里 file 字段被构造成 ../../settings.json、绝对路径等，
+// 使 hydrated 经 filepath.Join(s.dir, f.File) 越权读取任意文件并打包进导出文件
+func validPresetFile(name string) bool {
+	if name == "" || filepath.IsAbs(name) || strings.Contains(name, "..") || filepath.Base(name) != name {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".png", ".jpg", ".webp", ".gif", ".mp3", ".wav", ".flac", ".mp4", ".webm", ".bin":
+	default:
+		return false
+	}
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	if len(base) != 20 {
+		return false
+	}
+	for _, c := range base {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkPresetFiles 校验一组资产文件的引用名，返回第一个非法名
+func checkPresetFiles(files []PresetFile) error {
+	for _, f := range files {
+		if f.File != "" && !validPresetFile(f.File) {
+			return fmt.Errorf("预设包含非法文件引用: %q", f.File)
+		}
+	}
+	return nil
+}
+
 // persistFiles 就地把一组条目中仍带 data_url 的转为文件引用。
-// 单个转换失败时保留其 data_url 不动（下次保存再试），不影响其它条目
-func (s *PresetStore) persistFiles(files []PresetFile) {
+// 单个转换失败时保留其 data_url 不动（下次保存再试），不影响其它条目。
+// 返回转换失败的下标（供调用方决定是否中断落盘，避免静默丢弃参考文件）
+func (s *PresetStore) persistFiles(files []PresetFile) []int {
+	var failed []int
 	for j := range files {
 		pf := &files[j]
 		if pf.DataURL == "" {
@@ -134,8 +176,20 @@ func (s *PresetStore) persistFiles(files []PresetFile) {
 			pf.File = file
 			pf.Mime = mime
 			pf.DataURL = ""
+		} else {
+			failed = append(failed, j)
 		}
 	}
+	return failed
+}
+
+// persistAll 对预设的三个文件组执行 persistFiles，汇总所有失败下标
+func (s *PresetStore) persistAll(p *Preset) int {
+	n := 0
+	n += len(s.persistFiles(p.Images))
+	n += len(s.persistFiles(p.Audios))
+	n += len(s.persistFiles(p.Videos))
+	return n
 }
 
 // migrateLegacy 加载后的一次性迁移：把旧版本内联在 JSON 里的 data_url 全部转为文件并写盘
@@ -186,6 +240,9 @@ func (s *PresetStore) hydrated(list []Preset) []Preset {
 			if f.File == "" || f.DataURL != "" {
 				continue
 			}
+			if !validPresetFile(f.File) {
+				continue // 非法引用名（越权/逃逸）不读取，避免把任意文件内容打包进导出
+			}
 			b, err := os.ReadFile(filepath.Join(s.dir, f.File))
 			if err != nil {
 				continue
@@ -214,14 +271,24 @@ func (s *PresetStore) Save(presetJSON string) error {
 	if err := json.Unmarshal([]byte(presetJSON), &p); err != nil {
 		return err
 	}
+	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
 		return fmt.Errorf("预设名称不能为空")
 	}
+	if err := checkPresetFiles(p.Images); err != nil {
+		return err
+	}
+	if err := checkPresetFiles(p.Audios); err != nil {
+		return err
+	}
+	if err := checkPresetFiles(p.Videos); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.persistFiles(p.Images)
-	s.persistFiles(p.Audios)
-	s.persistFiles(p.Videos)
+	if n := s.persistAll(&p); n > 0 {
+		return fmt.Errorf("%d 个参考文件写入失败，未保存预设", n)
+	}
 	if p.CreatedAt == "" {
 		p.CreatedAt = time.Now().Format("2006-01-02 15:04:05")
 	}
@@ -236,22 +303,29 @@ func (s *PresetStore) Save(presetJSON string) error {
 	if len(s.Presets) > maxPresets {
 		s.Presets = s.Presets[:maxPresets]
 	}
+	if err := s.saveLocked(); err != nil {
+		return err
+	}
+	// 落盘成功后再清孤儿：若先删资产而写盘失败，JSON 会引用已删除的文件且无法恢复
 	s.cleanupOrphansLocked()
-	return s.saveLocked()
+	return nil
 }
 
-func (s *PresetStore) Delete(name string) bool {
+// Delete 删除预设；落盘成功后清理孤儿资产文件。返回是否删除成功与落盘错误
+func (s *PresetStore) Delete(name string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, e := range s.Presets {
 		if e.Name == name {
 			s.Presets = append(s.Presets[:i], s.Presets[i+1:]...)
+			if err := s.saveLocked(); err != nil {
+				return false, err
+			}
 			s.cleanupOrphansLocked()
-			_ = s.saveLocked()
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // List 返回当前预设列表的拷贝（供提示词库导入用，只用得到 Prompt 字段）
@@ -313,11 +387,19 @@ func (s *PresetStore) Import(b []byte) (int, int, error) {
 	defer s.mu.Unlock()
 	now := time.Now().Format("2006-01-02 15:04:05")
 	// 逆序逐条前插，使文件内的排列顺序保留在列表顶部
+	failedFiles := 0
 	for i := len(list) - 1; i >= 0; i-- {
 		p := list[i]
-		s.persistFiles(p.Images)
-		s.persistFiles(p.Audios)
-		s.persistFiles(p.Videos)
+		if err := checkPresetFiles(p.Images); err != nil {
+			return 0, 0, err
+		}
+		if err := checkPresetFiles(p.Audios); err != nil {
+			return 0, 0, err
+		}
+		if err := checkPresetFiles(p.Videos); err != nil {
+			return 0, 0, err
+		}
+		failedFiles += s.persistAll(&p)
 		if p.CreatedAt == "" {
 			p.CreatedAt = now
 		}
@@ -333,13 +415,16 @@ func (s *PresetStore) Import(b []byte) (int, int, error) {
 			s.Presets = append([]Preset{p}, s.Presets...)
 		}
 	}
+	if failedFiles > 0 {
+		return 0, 0, fmt.Errorf("%d 个参考文件写入失败，导入中止", failedFiles)
+	}
 	if len(s.Presets) > maxPresets {
 		s.Presets = s.Presets[:maxPresets]
 	}
-	s.cleanupOrphansLocked()
 	if err := s.saveLocked(); err != nil {
 		return 0, 0, err
 	}
+	s.cleanupOrphansLocked()
 	return len(list), len(s.Presets), nil
 }
 

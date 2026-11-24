@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	webview "github.com/webview/webview_go"
 
@@ -86,12 +87,24 @@ func serveStaticDirs(outDir, promptsDir, presetsDir string) (fileBase, promptsBa
 		return "", "", ""
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/files/", http.StripPrefix("/files/", http.FileServer(http.Dir(outDir))))
-	mux.Handle("/prompts/", http.StripPrefix("/prompts/", http.FileServer(http.Dir(promptsDir))))
-	mux.Handle("/presets/", http.StripPrefix("/presets/", http.FileServer(http.Dir(presetsDir))))
+	mux.Handle("/files/", http.StripPrefix("/files/", noList(http.FileServer(http.Dir(outDir)))))
+	mux.Handle("/prompts/", http.StripPrefix("/prompts/", noList(http.FileServer(http.Dir(promptsDir)))))
+	mux.Handle("/presets/", http.StripPrefix("/presets/", noList(http.FileServer(http.Dir(presetsDir)))))
 	go func() { _ = http.Serve(ln, mux) }()
 	base := fmt.Sprintf("http://%s", ln.Addr().String())
 	return base + "/files/", base + "/prompts/", base + "/presets/"
+}
+
+// noList 禁止目录列表：目录 URL（路径以 / 结尾）一律 404，
+// 避免 http.FileServer 把本地目录结构当作页面暴露出去
+func noList(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // LoadGUIConfig 依次尝试 ① exe 所在目录的 config\config.json（发布形态，配置文件外置）
@@ -143,7 +156,7 @@ func LoadGUIConfig() (*client.Config, string, string, error) {
 	if err != nil {
 		return nil, "", "", fmt.Errorf("未找到 config.json（%v），内嵌配置也不可用: %v", lastErr, err)
 	}
-	cfg, err := client.ParseConfig(embeddedCfg)
+	cfg, err := client.ParseConfigLoose(embeddedCfg)
 	dir := "."
 	if exeDir != "" {
 		dir = exeDir

@@ -21,6 +21,8 @@ func (a *App) bindTask(w webview.WebView) {
 		if err := json.Unmarshal([]byte(inputJSON), &in); err != nil {
 			return "参数格式错误: " + err.Error()
 		}
+		// 画布尺寸归并进 Resolution：计费、历史记录、API 参数口径一致
+		in.NormalizeSize()
 		p := catalog.FindPlatform(in.Platform)
 		if p == nil {
 			return "未知平台: " + in.Platform
@@ -36,7 +38,17 @@ func (a *App) bindTask(w webview.WebView) {
 		if err != nil {
 			return err.Error()
 		}
-		queue.Enqueue(p, wf, in, params)
+		// 生成数量：SenseNova 单次请求只出 1 张，count>1 按张数拆成多个任务入队
+		n := in.Count
+		if n < 1 {
+			n = 1
+		}
+		if n > 9 {
+			n = 9
+		}
+		for i := 0; i < n; i++ {
+			queue.Enqueue(p, wf, in, params)
+		}
 		return ""
 	})
 

@@ -45,10 +45,14 @@ func (a *App) bindConfig(w webview.WebView) {
 		return string(b)
 	})
 
-	// 设置面板：读取当前配置
-	w.Bind("goGetConfig", func() string {
+	// 设置面板：读取当前配置。platformID 为 UI 当前选中的平台（旧前端不传时用 config 的平台）
+	w.Bind("goGetConfig", func(platformID string) string {
+		if catalog.FindPlatform(platformID) == nil {
+			platformID = cfg.Platform
+		}
 		b, _ := json.Marshal(map[string]any{
-			"token":       cfg.TokenFor(cfg.Platform),
+			"platform":    platformID,
+			"token":       cfg.TokenFor(platformID),
 			"concurrency": cfg.Concurrency,
 			"timeout_sec": cfg.TimeoutSec,
 			"out_dir":     cfg.OutDir,
@@ -57,9 +61,11 @@ func (a *App) bindConfig(w webview.WebView) {
 	})
 
 	// 设置面板：保存配置。Token / 超时对新任务立即生效（run 每次从 cfg 读）；
-	// 并发数同步到任务队列立即生效（SetConcurrency）。未知额外字段丢失可接受
+	// 并发数同步到任务队列立即生效（SetConcurrency）。未知额外字段丢失可接受。
+	// Token 写入对应平台的 platforms 条目；顶层 token 仅在 autodl 平台时同步（旧字段兼容）
 	w.Bind("goSaveConfig", func(cfgJSON string) string {
 		var in struct {
+			Platform    string `json:"platform"`
 			Token       string `json:"token"`
 			Concurrency int    `json:"concurrency"`
 			TimeoutSec  int    `json:"timeout_sec"`
@@ -67,14 +73,20 @@ func (a *App) bindConfig(w webview.WebView) {
 		if err := json.Unmarshal([]byte(cfgJSON), &in); err != nil {
 			return "参数格式错误: " + err.Error()
 		}
+		platform := in.Platform
+		if platform == "" || catalog.FindPlatform(platform) == nil {
+			platform = cfg.Platform
+		}
 		if in.Token != "" {
 			if cfg.Platforms == nil {
 				cfg.Platforms = map[string]client.PlatformCred{}
 			}
-			pc := cfg.Platforms[cfg.Platform]
+			pc := cfg.Platforms[platform]
 			pc.Token = in.Token
-			cfg.Platforms[cfg.Platform] = pc
-			cfg.Token = in.Token // 顶层 token 兼容字段同步，保证 TokenFor 取到新值
+			cfg.Platforms[platform] = pc
+			if platform == "autodl" {
+				cfg.Token = in.Token // 顶层 token 兼容字段同步，保证 TokenFor 取到新值
+			}
 		}
 		if in.Concurrency > 0 {
 			cfg.Concurrency = in.Concurrency

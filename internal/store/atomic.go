@@ -26,5 +26,10 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		// 目标被杀软/其他进程锁定时 rename 失败，清理残留 .tmp 避免下次写入复用陈旧文件
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }

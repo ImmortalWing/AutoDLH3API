@@ -3,6 +3,7 @@ package task
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -36,7 +37,59 @@ func ratePerSec(wfID, kind, resolution string, at time.Time) float64 {
 
 // calcCost 计算任务费用（元），保留 2 位小数。
 // vidref 的 durationSec 由前端取参考视频时长（生成视频时长 ≈ 参考视频时长）
+// imgtext/imgedit 走按张计价：SenseNova U1.6 Lite 文生图/图生图与时长无关
 func calcCost(wfID, kind string, durationSec int, resolution string, at time.Time) float64 {
+	switch kind {
+	case "imgtext", "imgedit":
+		return perImageCost(resolution, at)
+	}
+	if durationSec < 0 {
+		durationSec = 0 // 负时长（前端元数据未就绪等）不产生负费用写进历史
+	}
 	c := float64(durationSec) * ratePerSec(wfID, kind, resolution, at)
 	return math.Round(c*100) / 100
+}
+
+// perImageCost 按输出尺寸档位估算单次生图费用（元）：
+// 4K（含 4096）0.20；2K 及以上 0.10；auto/其他 0.08。
+// resolution 既可能是预设档位名（"2048x2048"），也可能是画布尺寸填的像素宽高，
+// 因此按长短边像素判档，避免自定义尺寸被误判成最低价档。
+func perImageCost(resolution string, at time.Time) float64 {
+	_ = at
+	longest, hasDim := longestEdge(resolution)
+	if hasDim {
+		switch {
+		case longest >= 4096:
+			return 0.20
+		case longest >= 1536:
+			return 0.10
+		}
+	}
+	if strings.Contains(resolution, "4096") {
+		return 0.20
+	}
+	if strings.Contains(resolution, "2048") || strings.Contains(resolution, "2720") ||
+		strings.Contains(resolution, "1536") || strings.Contains(resolution, "1664") ||
+		strings.Contains(resolution, "2496") {
+		return 0.10
+	}
+	return 0.08
+}
+
+// longestEdge 解析 "WxH" / "WIDTHxHEIGHT" 形式的尺寸，返回最长边像素；
+// 解析不出（如 "auto"、视频档位 "768p竖"）时返回 0, false
+func longestEdge(size string) (int, bool) {
+	parts := strings.Split(strings.ToLower(size), "x")
+	if len(parts) != 2 {
+		return 0, false
+	}
+	a, errA := strconv.Atoi(strings.TrimSpace(parts[0]))
+	b, errB := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errA != nil || errB != nil || a <= 0 || b <= 0 {
+		return 0, false
+	}
+	if a < b {
+		a, b = b, a
+	}
+	return a, true
 }

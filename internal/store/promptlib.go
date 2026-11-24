@@ -38,6 +38,10 @@ func LoadPromptLib(cfgDir string) *PromptLibStore {
 			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
 			return s
 		}
+		if isEmptyJSON(b) {
+			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
+			s.Entries = nil
+		}
 	}
 	return s
 }
@@ -62,33 +66,41 @@ func (s *PromptLibStore) Save(entryJSON string) error {
 	if e.CreatedAt == "" {
 		e.CreatedAt = time.Now().Format("2006-01-02 15:04:05")
 	}
+	oldImage := ""
 	for i, old := range s.Entries {
 		if old.ID == e.ID {
-			if old.Image != "" && old.Image != e.Image {
-				_ = os.Remove(filepath.Join(s.dir, old.Image))
-			}
+			oldImage = old.Image
 			s.Entries[i] = e
-			return s.saveLocked()
+			if err := s.saveLocked(); err != nil {
+				return err
+			}
+			// 落盘成功后再删旧效果图：若先删图而写盘失败，JSON 会引用不存在的文件
+			if oldImage != "" && oldImage != e.Image {
+				_ = os.Remove(filepath.Join(s.dir, oldImage))
+			}
+			return nil
 		}
 	}
 	s.Entries = append([]PromptEntry{e}, s.Entries...)
 	return s.saveLocked()
 }
 
-func (s *PromptLibStore) Delete(id string) bool {
+func (s *PromptLibStore) Delete(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, e := range s.Entries {
 		if e.ID == id {
+			s.Entries = append(s.Entries[:i], s.Entries[i+1:]...)
+			if err := s.saveLocked(); err != nil {
+				return false, err
+			}
 			if e.Image != "" {
 				_ = os.Remove(filepath.Join(s.dir, e.Image))
 			}
-			s.Entries = append(s.Entries[:i], s.Entries[i+1:]...)
-			_ = s.saveLocked()
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // SaveImage 把效果图写入 prompts/ 目录，文件名取 <条目ID><扩展名>，返回文件名
@@ -99,6 +111,9 @@ func (s *PromptLibStore) SaveImage(id string, data []byte, ext string) (string, 
 		return "", fmt.Errorf("不支持的图片格式: %s", ext)
 	}
 	name := SanitizeFileName(id) + strings.ToLower(ext)
+	// 与 Save/Delete 保持同步：效果图文件名固定为 <ID><ext>，并发保存会互相覆盖/删除
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := os.WriteFile(filepath.Join(s.dir, name), data, 0o644); err != nil {
 		return "", err
 	}

@@ -10,6 +10,8 @@ type Platform struct {
 // Platforms 已支持的平台列表，新平台在此追加
 var Platforms = []Platform{
 	{ID: "autodl", Name: "AutoDL", Catalog: autodlWorkflows},
+	{ID: "runninghub", Name: "RunningHub", Catalog: runninghubWorkflows},
+	{ID: "sensenova", Name: "SenseNova (商汤日日新)", Catalog: sensenovaWorkflows},
 }
 
 // FindPlatform 按 ID 查找平台

@@ -4,6 +4,12 @@
   "platforms": {
     "autodl": {
       "token": ""
+    },
+    "runninghub": {
+      "token": ""
+    },
+    "sensenova": {
+      "token": ""
     }
   },
   "workflow_id": "minimax_h3_lightx2v",

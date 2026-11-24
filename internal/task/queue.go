@@ -48,6 +48,14 @@ type Task struct {
 	input  catalog.SubmitInput
 	params map[string]any
 	kind   string // 工作流类型快照（计费费率按类型区分）
+
+	// 配置快照：Enqueue/Retry 在 webview 线程（与 goSaveConfig 串行）拷贝，
+	// run 全程只读快照，避免与设置页并发改写 cfg（尤其 cfg.Platforms map）触发
+	// "concurrent map read and map write" 导致整个 GUI 进程不可恢复地崩溃
+	token      string
+	pollSec    int
+	timeoutSec int
+	outDir     string
 }
 
 type Queue struct {
@@ -102,6 +110,10 @@ func (q *Queue) Enqueue(p *catalog.Platform, wf *catalog.Workflow, in catalog.Su
 		input:        in,
 		params:       params,
 		kind:         wf.Kind,
+		token:        q.cfg.TokenFor(p.ID),
+		pollSec:      q.cfg.PollIntervalSec,
+		timeoutSec:   q.cfg.TimeoutSec,
+		outDir:       q.cfg.OutDir,
 	}
 	q.tasks = append(q.tasks, t)
 	q.mu.Unlock()
@@ -158,6 +170,10 @@ func (q *Queue) Retry(id string) (string, error) {
 			input:        t.input,
 			params:       t.params,
 			kind:         t.kind,
+			token:        q.cfg.TokenFor(t.PlatformID),
+			pollSec:      q.cfg.PollIntervalSec,
+			timeoutSec:   q.cfg.TimeoutSec,
+			outDir:       q.cfg.OutDir,
 		}
 		q.tasks = append(q.tasks, nt)
 		newID := nt.ID
@@ -273,7 +289,6 @@ func (q *Queue) run(t *Task) {
 		q.push()
 	}()
 
-	cfg := q.cfg
 	hc := &http.Client{Timeout: 120 * time.Second}
 
 	entry := store.HistoryEntry{
@@ -292,7 +307,9 @@ func (q *Queue) run(t *Task) {
 
 	fail := func(msg string, writeHistory bool) {
 		if writeHistory {
-			q.history.Add(entry)
+			if err := q.history.Add(entry); err != nil {
+				msg += "（历史写入失败: " + err.Error() + "）"
+			}
 		}
 		q.update(t, func() { t.Status = Failed; t.Err = msg })
 		q.notify()
@@ -303,9 +320,7 @@ func (q *Queue) run(t *Task) {
 		fail("平台未实现: "+t.PlatformID, false)
 		return
 	}
-	token := cfg.TokenFor(t.PlatformID)
-
-	taskID, err := provider.Submit(hc, token, t.WfID, t.params)
+	taskID, err := provider.Submit(hc, t.token, t.WfID, t.params)
 	if err != nil {
 		fail("提交任务失败: "+err.Error(), false)
 		return
@@ -313,7 +328,7 @@ func (q *Queue) run(t *Task) {
 	entry.TaskID = taskID
 	q.update(t, func() { t.RemoteID = taskID })
 
-	urls, err := provider.Poll(hc, token, taskID, cfg.PollIntervalSec, cfg.TimeoutSec, func(status string, duration int) {
+	urls, err := provider.Poll(hc, t.token, taskID, t.pollSec, t.timeoutSec, func(status string, duration int) {
 		q.update(t, func() { t.RemoteStatus = status; t.Elapsed = duration })
 	})
 	if err != nil {
@@ -322,14 +337,14 @@ func (q *Queue) run(t *Task) {
 	}
 
 	files := make([]string, 0, len(urls))
-	if err := os.MkdirAll(cfg.OutDir, 0o755); err != nil {
+	if err := os.MkdirAll(t.outDir, 0o755); err != nil {
 		fail("创建输出目录失败: "+err.Error(), false)
 		return
 	}
 	var failed []string
 	name := time.Now().Format("2006-01-02_15-04-05")
 	for i, u := range urls {
-		f, err := client.Download(hc, u, cfg.OutDir, name, i)
+		f, err := client.Download(hc, u, t.outDir, name, i)
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", u, err))
 			continue
@@ -338,7 +353,10 @@ func (q *Queue) run(t *Task) {
 	}
 	entry.Files = files
 	entry.Status = "SUCCESS"
-	q.history.Add(entry)
+	if err := q.history.Add(entry); err != nil {
+		fail("历史写入失败: "+err.Error(), false)
+		return
+	}
 	q.update(t, func() {
 		t.Status = Success
 		t.Files = files

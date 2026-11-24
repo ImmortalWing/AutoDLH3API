@@ -22,6 +22,8 @@ go test ./...                      # 单元测试；集成测试需 H3API_IT=1�
 
 GUI 运行需要同目录（或 exe 目录）有 `config.json`；找不到时回退到 `internal/app/default_config.json` 内嵌模板（**token 为空，exe 不烘焙真实 token**，首启需在设置页填写）。
 
+**发布打包（`build-dist.bat` → `build-dist.ps1`）**：单文件 exe 打进 `dist\`，并在桌面创建「h3api 生图」快捷方式（指向 `dist\一键生图.bat` 启动器，无控制台窗口）。依赖 Go + PowerShell + 一套 MinGW-w64 gcc 工具链（`winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT` 可装）。**不能用 MSVC 的 `cl.exe` 作 C 编译器**：Go 自己的 `runtime/cgo/cgo.go` 里硬编码了 gcc 风格参数（`-Wall -Werror -std=gnu90`），`cl` 会直接报 D8021 拒绝。所以 `build-dist.ps1` 用 gcc 编 C、g++ 编 `webview.cc`，仅把 MSVC 的头文件/库目录挂进 `INCLUDE`/`LIB`。注意 `CGO_ENABLED=0` 会把 `webview_go` 的所有源文件按构建约束全部排除，直接报 "build constraints exclude all Go files"，构建 GUI 必须开 cgo。`.ps1` 需带 UTF-8 BOM（否则 PowerShell 5.1 按 ANSI 读中文，解析直接断在反引号处）；生成的 `.bat` 必须是 ASCII + CRLF（`Set-Content -Encoding UTF8` 会加 BOM 且只用 LF，cmd 解析 LF 的 `.bat` 会冒出莫名其妙的命令错误）。
+
 ## 目录布局
 
 ```
@@ -70,6 +72,13 @@ web/js (JS)  ──window.goXxx()──▶  internal/app bind_*.go  ──▶  s
 | `main.js` | 入口：标签页切换、初始化加载 |
 
 跨模块引用都是运行时函数调用，无顶层依赖，按 jsOrder 顺序注入即可。
+
+## 出图尺寸与生成选项（SenseNova 文生图/图生图）
+
+- **出图尺寸**（`#resolution`）：官方 7 档预设（auto / 2048x2048 / 2720x1536 / 1536x2720 / 1664x2496 / 2496x1664 / 4096x4096），选项文案由 `Workflow.ResLabels`（`catalog.go` 的 `senseNovaResLabels`）拼成 "2048×2048（1:1 · 2K）"。图生图默认 `auto`＝按主图尺寸自动适配。
+- **生成选项**（`#optBox`）：仅图片类工作流（imgtext/imgedit）显示。三个开关 → `SubmitInput.Watermark/PromptExtend/SelfCorrection`（`*bool`，未保存过为 nil＝取默认）；默认水印**关**、润色**开**、自修正**开**。`snBody` 未显式传时也按同口径（水印 false）。
+- **生成数量**（`#genCount`）：SenseNova 单次请求只支持 `n=1`，故 `count>1` 时 `goSubmit` 按张数拆成多个任务入队（各自计费）。
+- 尺寸归并：`goSubmit` 先 `in.NormalizeSize()` 把 `CanvasW/CanvasH`（CLI/未来自定义尺寸用）归并进 `Resolution`，使计费、历史、API 口径一致。
 
 ## 关键约定（改代码必须遵守）
 

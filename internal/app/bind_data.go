@@ -54,7 +54,9 @@ func (a *App) bindData(w webview.WebView) {
 				}
 			}
 		}
-		history.Delete(taskID)
+		if _, _, err := history.Delete(taskID); err != nil {
+			return "!删除历史记录失败: " + err.Error()
+		}
 		return ""
 	})
 
@@ -100,10 +102,14 @@ func (a *App) bindData(w webview.WebView) {
 		return ""
 	})
 	w.Bind("goDeletePreset", func(name string) string {
-		if presets.Delete(name) {
-			return ""
+		ok, err := presets.Delete(name)
+		if err != nil {
+			return "!" + err.Error()
 		}
-		return "预设不存在"
+		if !ok {
+			return "预设不存在"
+		}
+		return ""
 	})
 
 	// 预设导出/导入：约定返回 空串=用户取消，"!"开头=错误，其余=成功提示
@@ -159,10 +165,14 @@ func (a *App) bindData(w webview.WebView) {
 		return ""
 	})
 	w.Bind("goDeletePrompt", func(id string) string {
-		if promptLib.Delete(id) {
-			return ""
+		ok, err := promptLib.Delete(id)
+		if err != nil {
+			return "!" + err.Error()
 		}
-		return "提示词不存在"
+		if !ok {
+			return "提示词不存在"
+		}
+		return ""
 	})
 
 	// 上传效果图：返回 空串=用户取消，"!"开头=错误，其余=prompts/ 目录内文件名
@@ -199,10 +209,14 @@ func (a *App) bindData(w webview.WebView) {
 		return ""
 	})
 	w.Bind("goDeleteModPreset", func(module, name string) string {
-		if modPresets.Delete(module, name) {
-			return ""
+		ok, err := modPresets.Delete(module, name)
+		if err != nil {
+			return "!" + err.Error()
 		}
-		return "预设不存在"
+		if !ok {
+			return "预设不存在"
+		}
+		return ""
 	})
 
 	// 从预设导入提示词：name 为空时导入全部；跳过提示词为空的预设，返回成功提示

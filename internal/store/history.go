@@ -42,12 +42,17 @@ func LoadHistory(dir string) *HistoryStore {
 			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
 			return s
 		}
+		if isEmptyJSON(b) {
+			// 被截断/清空成 {}、null、空白：与损坏同等对待，避免下一次 Add 静默覆盖
+			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
+			s.Entries = nil
+		}
 	}
 	return s
 }
 
-// Add 新增一条历史（插到最前），超 maxHistory 截断最旧的
-func (s *HistoryStore) Add(e HistoryEntry) {
+// Add 新增一条历史（插到最前），超 maxHistory 截断最旧的；返回落盘错误
+func (s *HistoryStore) Add(e HistoryEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e.CreatedAt == "" {
@@ -57,7 +62,7 @@ func (s *HistoryStore) Add(e HistoryEntry) {
 	if len(s.Entries) > maxHistory {
 		s.Entries = s.Entries[:maxHistory]
 	}
-	s.saveLocked()
+	return s.saveLocked()
 }
 
 // Get 按任务 ID 查找历史条目，不存在时 ok=false
@@ -73,18 +78,17 @@ func (s *HistoryStore) Get(taskID string) (entry HistoryEntry, ok bool) {
 }
 
 // Delete 删除指定任务的历史条目并返回被删条目（供调用方决定是否同时删生成文件），
-// 不存在时 ok=false
-func (s *HistoryStore) Delete(taskID string) (entry HistoryEntry, ok bool) {
+// 不存在时 ok=false；返回落盘错误
+func (s *HistoryStore) Delete(taskID string) (entry HistoryEntry, ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, e := range s.Entries {
 		if e.TaskID == taskID {
 			s.Entries = append(s.Entries[:i], s.Entries[i+1:]...)
-			s.saveLocked()
-			return e, true
+			return e, true, s.saveLocked()
 		}
 	}
-	return entry, false
+	return entry, false, nil
 }
 
 func (s *HistoryStore) JSON() string {
@@ -94,7 +98,10 @@ func (s *HistoryStore) JSON() string {
 	return string(b)
 }
 
-func (s *HistoryStore) saveLocked() {
-	b, _ := json.MarshalIndent(map[string]any{"entries": s.Entries}, "", "  ")
-	_ = WriteFileAtomic(s.path, b, 0o644)
+func (s *HistoryStore) saveLocked() error {
+	b, err := json.MarshalIndent(map[string]any{"entries": s.Entries}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(s.path, b, 0o644)
 }

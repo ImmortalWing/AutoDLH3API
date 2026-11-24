@@ -35,6 +35,10 @@ func LoadModPresets(cfgDir string) *ModPresetStore {
 			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
 			return s
 		}
+		if isEmptyJSON(b) {
+			_ = os.Rename(s.path, s.path+".corrupt-"+time.Now().Format("0102-150405"))
+			s.Entries = nil
+		}
 	}
 	return s
 }
@@ -68,17 +72,16 @@ func (s *ModPresetStore) Save(entryJSON string) error {
 	return s.saveLocked()
 }
 
-func (s *ModPresetStore) Delete(module, name string) bool {
+func (s *ModPresetStore) Delete(module, name string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, e := range s.Entries {
 		if e.Module == module && e.Name == name {
 			s.Entries = append(s.Entries[:i], s.Entries[i+1:]...)
-			_ = s.saveLocked()
-			return true
+			return true, s.saveLocked()
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (s *ModPresetStore) JSON() string {

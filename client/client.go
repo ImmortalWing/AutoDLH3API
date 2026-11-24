@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	urlpkg "net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -17,7 +18,8 @@ import (
 const baseURL = "https://autodl.art/api/v1/comfyui/comfyui_workflow"
 
 type PlatformCred struct {
-	Token string `json:"token"`
+	Token   string               `json:"token"`
+	NodeMap map[string]NodeField `json:"node_map,omitempty"` // RunningHub 节点参数映射，覆盖内置默认值
 }
 
 type Config struct {
@@ -78,16 +80,51 @@ func ParseConfig(b []byte) (*Config, error) {
 	if err := json.Unmarshal(b, cfg); err != nil {
 		return nil, err
 	}
+	if pc, ok := cfg.Platforms["runninghub"]; ok {
+		rhApplyNodeMap(pc.NodeMap) // 装载 RunningHub 节点映射覆盖（GUI/CLI 共用）
+	}
 	if cfg.TokenFor(cfg.Platform) == "" {
 		return nil, fmt.Errorf("平台 %s 的 token 为空", cfg.Platform)
 	}
 	if cfg.WorkflowID == "" {
 		return nil, fmt.Errorf("workflow_id 为空")
 	}
+	sanitize(cfg)
+	return cfg, nil
+}
+
+// ParseConfigLoose 解析配置但不校验 token/workflow 是否非空。
+// 用于首次启动回退到内嵌模板的场景——那里 token 与 workflow 由用户后续在
+// 设置页填入，模板本身只是占位；仍保留默认值与并发/轮询/超时钳制。
+func ParseConfigLoose(b []byte) (*Config, error) {
+	cfg := &Config{
+		PollIntervalSec: 2,
+		TimeoutSec:      3600,
+		OutDir:          "output",
+		Platform:        "autodl",
+	}
+	if err := json.Unmarshal(b, cfg); err != nil {
+		return nil, err
+	}
+	if pc, ok := cfg.Platforms["runninghub"]; ok {
+		rhApplyNodeMap(pc.NodeMap) // 装载 RunningHub 节点映射覆盖（GUI/CLI 共用）
+	}
+	sanitize(cfg)
+	return cfg, nil
+}
+
+// sanitize 填充并发/轮询/超时的默认值与下界钳制（ParseConfig / ParseConfigLoose 共用）
+func sanitize(cfg *Config) {
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 2
 	}
-	return cfg, nil
+	// 下界钳制：手改 config.json 写 0/负数会让轮询退化为忙轮询（sleep 0）或立刻超时
+	if cfg.PollIntervalSec < 1 {
+		cfg.PollIntervalSec = 2
+	}
+	if cfg.TimeoutSec < 1 {
+		cfg.TimeoutSec = 3600
+	}
 }
 
 func submitTask(client *http.Client, base, token, workflowID string, params map[string]any) (string, error) {
@@ -179,10 +216,17 @@ type statusErr struct{ code int }
 
 func (e *statusErr) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
 
+// maxAssetBytes 单文件下载体积上限（约 1GB），防上游被劫持后无限写盘
+const maxAssetBytes = 1 << 30
+
 // Download 下载结果文件，瞬时网络错误（如 DNS 失败）最多重试 3 次；
 // 永久性 4xx 错误（404/403 等，除 408/429）不重试。
+// 仅接受 http/https scheme；单文件超 maxAssetBytes 时报错。
 // name 仅用于命名输出文件（GUI 传日期时间，CLI 传任务 ID）
 func Download(client *http.Client, url, outDir, name string, idx int) (string, error) {
+	if u, err := urlpkg.Parse(url); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("非法下载地址（仅支持 http/https）: %s", url)
+	}
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -234,8 +278,17 @@ func downloadOnce(client *http.Client, url, outDir, name string, idx int) (strin
 		}
 	}
 	defer f.Close()
-	if _, err := io.Copy(f, resp.Body); err != nil {
+	// 限制单文件体积：超限报错并清理半截文件
+	n, err := io.Copy(f, io.LimitReader(resp.Body, maxAssetBytes+1))
+	if err != nil {
+		f.Close()
+		os.Remove(file)
 		return "", err
+	}
+	if n > maxAssetBytes {
+		f.Close()
+		os.Remove(file)
+		return "", fmt.Errorf("文件超过 %d 字节上限", maxAssetBytes)
 	}
 	return file, nil
 }

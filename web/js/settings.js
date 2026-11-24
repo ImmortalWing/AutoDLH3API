@@ -19,11 +19,14 @@ function setStatusSet(text, cls) { const el = $("setStatus"); el.textContent = t
 
 async function loadConfigPanel() {
   try {
-    const d = JSON.parse(await window.goGetConfig());
+    // Token 按生成页当前选中的平台读写（goGetConfig 兼容不传参的旧调用）
+    const d = JSON.parse(await window.goGetConfig(PLATFORM));
     $("setToken").value = d.token || "";
     $("setConcurrency").value = d.concurrency || 2;
     $("setTimeout").value = d.timeout_sec || 3600;
     $("setOutDir").value = d.out_dir || "";
+    const opt = $("platform").selectedOptions[0];
+    $("setTokenLabel").textContent = `Token（${opt ? opt.textContent : "当前平台"}）`;
   } catch (e) { setStatusSet("读取配置失败: " + e, "error"); }
 }
 
@@ -36,6 +39,7 @@ function toggleToken() {
 
 async function saveConfig() {
   const err = await window.goSaveConfig(JSON.stringify({
+    platform: PLATFORM,
     token: $("setToken").value.trim(),
     concurrency: +$("setConcurrency").value || 0,
     timeout_sec: +$("setTimeout").value || 0

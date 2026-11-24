@@ -29,7 +29,8 @@ func main() {
 		cfg.OutDir = *outDir
 	}
 
-	hc := &http.Client{Timeout: 60 * time.Second}
+	// SenseNova 出图约 2 分钟/张，4K 更久，故放宽到 10 分钟
+	hc := &http.Client{Timeout: 10 * time.Minute}
 	provider, ok := client.ProviderByID(cfg.Platform)
 	if !ok {
 		fatal("未知平台: %s", cfg.Platform)
