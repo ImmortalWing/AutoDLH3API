@@ -9,6 +9,10 @@ prompts/
 presets/
 .workbuddy/
 上下抖动.json
+assets.json
+assets/
+assets-src/
+canvas.json
 
 # 生成结果与构建产物
 output/
@@ -18,3 +22,5 @@ h3api-gui.exe
 h3api-gui.exe~
 comfyui_api.html
 modpresets.json
+# 备份文件
+*.bak-*

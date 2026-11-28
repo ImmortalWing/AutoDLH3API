@@ -5,10 +5,46 @@ const $ = id => document.getElementById(id);
 const statusEl = $("status"), btn = $("btn");
 const promptEl = $("prompt");
 
-function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = cls || ""; }
+function setStatus(text, cls) {
+  statusEl.textContent = text; statusEl.className = cls || "";
+  // 画布页底部是消息框：带时间戳逐条追加（新消息滚到底部，最多保留 60 条）
+  const cs = $("cvStatus");
+  if (cs) {
+    const t = new Date();
+    const ts = [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, "0")).join(":");
+    const line = document.createElement("div");
+    line.className = "cv-log-line" + (cls ? " " + cls : "");
+    line.textContent = `${ts}  ${text}`;
+    cs.appendChild(line);
+    while (cs.children.length > 60) cs.removeChild(cs.firstChild);
+    cs.scrollTop = cs.scrollHeight;
+  }
+}
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// goErr 统一剥离 Go 绑定返回的错误串 "!" 前缀（约定：空串=成功/取消，"!"开头=错误，其余=成功提示）
+const goErr = r => (typeof r === "string" && r.startsWith("!")) ? r.slice(1) : r;
+
+// 画布 UI 状态键值袋（settings.json 的 cv 字段，由 gen.js loadPlatform 随 settings 载入）。
+// localStorage 不可用：http 源端口随机不跨启动持久，SetHtml 回退路径访问即抛错（见 gen.js 注释约定）
+let CV_STATE = {};
+let cvStateTimer = 0;
+function cvStateSet(k, v) {
+  CV_STATE[k] = String(v);
+  clearTimeout(cvStateTimer);
+  cvStateTimer = setTimeout(() => {
+    if (window.goSaveSettings) window.goSaveSettings(JSON.stringify({ cv: CV_STATE }));
+  }, 400);
+}
+
+// stopMedia 移除媒体元素前先行停止：被移除的 <video>/<audio> 不会自动暂停，GC 前仍在解码/发声
+function stopMedia(root) {
+  (root.querySelectorAll ? [...root.querySelectorAll("video,audio")] : []).forEach(m => {
+    try { m.pause(); m.removeAttribute("src"); m.load(); } catch (e) {}
+  });
 }
 
 // ---------- 提示词框高度自适应 + 字数统计 ----------
@@ -31,7 +67,7 @@ function ensureAudio() {
   if (!audioCtx) {
     try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
   }
-  if (audioCtx.state === "suspended") audioCtx.resume();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
 }
 window.addEventListener("pointerdown", ensureAudio);
 function beep(freq) {
@@ -94,7 +130,9 @@ function pvOpenList(items, idx) {
 function pvClose() {
   $("previewBox").querySelectorAll(".vpl").forEach(p => p.destroy && p.destroy());
   $("previewMask").classList.add("hidden");
-  $("previewBox").innerHTML = "";  // 销毁播放器，停止视频解码
+  const box = $("previewBox");
+  stopMedia(box);                 // 先停掉正在播放的视频/音频
+  box.innerHTML = "";             // 再销毁播放器
   PV.drag = null;
   PV.items = null;
   PV.viewOnly = false;
@@ -310,5 +348,5 @@ function watchMasonryMedia(mediaBox, grid) {
 let masonryResizeTimer = 0;
 window.addEventListener("resize", () => {
   clearTimeout(masonryResizeTimer);
-  masonryResizeTimer = setTimeout(() => { masonryLayout($("histGrid")); masonryLayout($("plibGrid")); }, 120);
+  masonryResizeTimer = setTimeout(() => { masonryLayout($("histGrid")); masonryLayout($("plibGrid")); masonryLayout($("assetsGrid")); }, 120);
 });

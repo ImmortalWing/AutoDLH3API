@@ -48,6 +48,6 @@ async function saveConfig() {
     concurrency: conc,
     timeout_sec: to
   }));
-  if (err) { setStatusSet("保存失败: " + err, "error"); return; }
+  if (err) { setStatusSet("保存失败: " + goErr(err), "error"); return; }
   setStatusSet("已保存：Token、超时与并发数均已立即生效", "ok");
 }

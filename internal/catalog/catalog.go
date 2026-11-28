@@ -93,6 +93,21 @@ var autodlWorkflows = []Workflow{
 		MaxImages: 9, MaxAudio: 3, AcceptImg: imgTypes, AcceptAudio: audTypes,
 	},
 	{
+		// H3 多图多音频生视频（升级画质，zm_u24 版）：ref_image_0 必填 + ref_image_1..8 选填 + ref_audio_0..2 选填
+		// + prompt + duration + resolution + 选填 seed
+		ID: "minimax_h3_zm_u24", Name: "H3多图多音频生视频(升级画质)", Kind: "multiaudio",
+		Resolutions: []string{"480p竖", "768p竖", "480p横", "768p横", "480p(1:1)", "768p(1:1)"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "时长（秒）",
+		MinImages: 1, MaxImages: 9, MaxAudio: 3, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
+		// H3 多图多音频生视频（高速版，zm_u08 版）：参数结构与 zm_u24 相同
+		ID: "minimax_h3_zm_u08", Name: "H3多图多音频生视频(高速版)", Kind: "multiaudio",
+		Resolutions: []string{"480p竖", "768p竖", "480p横", "768p横", "480p(1:1)", "768p(1:1)"},
+		DefRes: "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "时长（秒）",
+		MinImages: 1, MaxImages: 9, MaxAudio: 3, AcceptImg: imgTypes, AcceptAudio: audTypes,
+	},
+	{
 		ID: "minimax_h3_image_audio_to_video", Name: "H3图生视频-音频同步(自动对口型)", Kind: "lipsync",
 		Resolutions: []string{"480p竖", "768p竖", "1080p竖", "480p横", "768p横", "1080p横"},
 		DefRes:      "768p竖", DurMin: 1, DurMax: 15, DurDef: 5, DurLabel: "音频截取时长（秒）",
@@ -167,6 +182,7 @@ type SubmitInput struct {
 	Audios     []string `json:"audios"` // data URI
 	Videos     []string `json:"videos"` // data URI
 	Seed       *int     `json:"seed"`   // 选填，nil 表示不指定
+	Src        string   `json:"src,omitempty"` // 来源标记：画布 API 节点 id（生成页提交为空），随任务快照回传给前端
 	// CanvasW/CanvasH 是界面上「画布尺寸」填的像素宽高；同时给出时优先于 Resolution
 	// 作为出图尺寸（仅 imgtext/imgedit 这类 size 型工作流生效，值为 "auto" 的分辨率不受影响）
 	CanvasW int `json:"canvas_w"`

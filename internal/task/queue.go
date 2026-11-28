@@ -43,6 +43,7 @@ type Task struct {
 	Elapsed      int      `json:"elapsed"`
 	Cost         float64  `json:"cost"`
 	Files        []string `json:"files"`
+	Src          string   `json:"src,omitempty"` // 提交来源标记（画布 API 节点 id，生成页提交为空）
 	CreatedAt    string   `json:"created_at"`
 
 	input  catalog.SubmitInput
@@ -106,6 +107,7 @@ func (q *Queue) Enqueue(p *catalog.Platform, wf *catalog.Workflow, in catalog.Su
 		Prompt:       in.Prompt,
 		Status:       Queued,
 		Cost:         calcCost(wf.ID, wf.Kind, in.Duration, in.Resolution, now),
+		Src:          in.Src,
 		CreatedAt:    now.Format("2006-01-02 15:04:05"),
 		input:        in,
 		params:       params,
@@ -166,6 +168,7 @@ func (q *Queue) Retry(id string) (string, error) {
 			Prompt:       t.Prompt,
 			Status:       Queued,
 			Cost:         calcCost(t.WfID, t.kind, t.input.Duration, t.input.Resolution, now),
+			Src:          t.Src, // 保留来源标记，画布 API 节点重试后结果仍能回传到原节点
 			CreatedAt:    now.Format("2006-01-02 15:04:05"),
 			input:        t.input,
 			params:       t.params,

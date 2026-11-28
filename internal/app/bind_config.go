@@ -12,6 +12,7 @@ import (
 	"h3api/client"
 	"h3api/internal/catalog"
 	"h3api/internal/store"
+	"h3api/internal/win"
 )
 
 func (a *App) bindConfig(w webview.WebView) {
@@ -38,6 +39,7 @@ func (a *App) bindConfig(w webview.WebView) {
 			"file_base":    a.FileBase,
 			"prompts_base": a.PromptsBase,
 			"presets_base": a.PresetsBase,
+			"assets_base":  a.AssetsBase,
 			"out_dir":      cfg.OutDir,
 			"has_token":    cfg.TokenFor(platformID) != "",
 			"settings":     a.Settings.Get(),
@@ -110,6 +112,23 @@ func (a *App) bindConfig(w webview.WebView) {
 			savePath = a.ConfigPath
 		}
 		if err := store.WriteFileAtomic(savePath, b, 0o644); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+
+	// 窗口尺寸记忆：前端 resize 防抖后触发，实际尺寸由 Go 侧用 Win32 量（进程内坐标与恢复用的
+	// SetWindowSize 同单位，不受 WebView2 物理像素与宿主虚拟化坐标不一致的影响），写进 settings.json
+	w.Bind("goSaveWindowSize", func(string) string {
+		ww, hh, ok := win.WindowSize(w.Window())
+		if !ok {
+			return "" // 最大化中：保留上次窗口化尺寸
+		}
+		if ww < 480 || ww > 3840 || hh < 320 || hh > 2160 {
+			return "" // 越界值直接忽略
+		}
+		b, _ := json.Marshal(map[string]int{"win_w": ww, "win_h": hh})
+		if err := a.Settings.Update(string(b)); err != nil {
 			return err.Error()
 		}
 		return ""

@@ -23,6 +23,14 @@ type UISettings struct {
 	GenCount       int    `json:"gen_count"` // 一次生成几张（拆成多个任务入队）
 	Theme          string `json:"theme"`     // "dark"/"light"；空=按时间自动（8:00-24:00 深色，其余浅色）
 	FixPos         bool   `json:"fix_pos"`   // 参考图固定位置：开启后不可拖动调序
+	WinW           int    `json:"win_w"`    // 上次关闭时的窗口视口尺寸（CSS 像素），启动时恢复；0=用默认 920x780
+	WinH           int    `json:"win_h"`
+	// 模块化生成页跨启动记忆：模块内容与各预设名称框
+	ModModules map[string]string `json:"mod_modules"`
+	ModNames   map[string]string `json:"mod_names"`
+	// 画布 UI 状态键值袋（节点库/抽屉开合、标签页、分组折叠；前端整袋读写，
+	// 合并式 Update 对 map 字段是整袋替换，前端以内存态 CV_STATE 为权威）
+	Cv map[string]string `json:"cv,omitempty"`
 }
 
 type SettingsStore struct {
@@ -43,16 +51,17 @@ func LoadSettings(dir string) *SettingsStore {
 	return s
 }
 
-// Update 用 JS 提交的完整设置覆盖并保存
+// Update 合并式更新：JSON 未携带的字段保留原值，
+// 生成页与模块页各自保存互不覆盖
 func (s *SettingsStore) Update(settingsJSON string) error {
-	var st UISettings
-	if err := json.Unmarshal([]byte(settingsJSON), &st); err != nil {
-		return err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.S = st
-	b, _ := json.MarshalIndent(st, "", "  ")
+	merged := s.S
+	if err := json.Unmarshal([]byte(settingsJSON), &merged); err != nil {
+		return err
+	}
+	s.S = merged
+	b, _ := json.MarshalIndent(s.S, "", "  ")
 	return WriteFileAtomic(s.path, b, 0o644)
 }
 

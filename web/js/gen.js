@@ -19,9 +19,9 @@ const wf = () => CATALOG.find(w => w.id === selectedId);
 
 // ---------- 提示词框事件（autoGrow/updatePromptCount 在 util.js） ----------
 promptEl.addEventListener("input", () => { autoGrow(promptEl); updatePromptCount(); });
-// Ctrl+Enter 直接提交
+// Ctrl+Enter 直接提交；e.repeat 拦长按自动重复，btn.disabled 拦提交中连按（否则会重复计费提交）
 promptEl.addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); submit(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.repeat && !btn.disabled) { e.preventDefault(); submit(); }
 });
 window.addEventListener("resize", () => autoGrow(promptEl));
 
@@ -36,6 +36,7 @@ async function initPlatforms() {
     o.value = p.id; o.textContent = p.name;
     sel.appendChild(o);
   });
+  if (!d.platforms.length) { setStatus("没有可用平台", "error"); btn.disabled = true; return false; }
   sel.value = d.default || d.platforms[0].id;
   await loadPlatform(sel.value);
   return true;
@@ -50,12 +51,17 @@ async function loadPlatform(pid) {
   if ($("platform").value !== pid) return; // 用户已切换平台：丢弃过期响应，避免旧目录覆盖新选择
   PLATFORM = pid;
   if (d.error) { setStatus(d.error, "error"); return; }
-  CATALOG = d.workflows; DEFAULTS = d;
+  CATALOG = d.workflows || []; DEFAULTS = d;
+  if (!CATALOG.length) { setStatus("该平台没有可用工作流", "error"); return; }
   FILE_BASE = d.file_base || "";
   PROMPTS_BASE = d.prompts_base || "";
   PRESETS_BASE = d.presets_base || "";
+  ASSETS_BASE = d.assets_base || "";
+  ncOutVidRefreshAll();   // FILE_BASE 就绪后刷新输出视频节点（画布恢复可能早于本函数执行）
+  if (images.length || audios.length || videos.length) setStatus("已切换平台，参考文件已清空（各平台工作流不通用）");
   images = []; audios = []; videos = [];
   const st = d.settings || {};
+  CV_STATE = st.cv || {};   // 画布 UI 状态键值袋（抽屉/节点库开合等），ncStore 的持久化后端
   // 工作流：优先恢复上次使用的
   const defWf = st.workflow_id && CATALOG.some(w => w.id === st.workflow_id) ? st.workflow_id
     : (CATALOG.some(w => w.id === d.default_wf) ? d.default_wf : CATALOG[0].id);
@@ -102,6 +108,8 @@ function saveSettings() {
 ["prompt", "duration", "resolution", "watermark", "promptExtend", "selfCorrection", "genCount"].forEach(
   id => $(id).addEventListener("change", saveSettings)
 );
+// 提示词只在 change（失焦）时保存；关窗前补一次，避免输入中直接关窗丢失
+window.addEventListener("beforeunload", saveSettings);
 // 开关切换：以当前显示顺序为准重排槽位，避免编号与实际顺序脱节；开启后删除会留空位
 $("fixPos").addEventListener("change", () => {
   renumberSlots();
@@ -114,15 +122,17 @@ $("fixPos").addEventListener("change", () => {
 });
 
 // ---------- 工作流列表 ----------
+// 生成页与模块页各有一份列表（.js-wflist），选中状态共用
 function renderList() {
-  const el = $("wflist");
-  el.innerHTML = "";
-  CATALOG.forEach((w, i) => {
-    const d = document.createElement("div");
-    d.className = "wf-item" + (w.id === selectedId ? " sel" : "");
-    d.innerHTML = `<span><span class="idx">${i + 1}.</span> ${w.name}</span><span class="kind">${KIND_NAMES[w.kind] || ""}</span>`;
-    d.onclick = () => selectWorkflow(w.id);
-    el.appendChild(d);
+  document.querySelectorAll(".js-wflist").forEach(el => {
+    el.innerHTML = "";
+    CATALOG.forEach((w, i) => {
+      const d = document.createElement("div");
+      d.className = "wf-item" + (w.id === selectedId ? " sel" : "");
+      d.innerHTML = `<span><span class="idx">${i + 1}.</span> ${esc(w.name)}</span><span class="kind">${KIND_NAMES[w.kind] || ""}</span>`;
+      d.onclick = () => selectWorkflow(w.id);
+      el.appendChild(d);
+    });
   });
 }
 
@@ -147,7 +157,7 @@ function renderForm() {
   $("durBox").classList.toggle("hidden", noDurRes || isImage);
   $("resBox").classList.toggle("hidden", noDurRes);
   $("optBox").classList.toggle("hidden", !isImage);
-  $("seedBox").classList.toggle("hidden", !(k === "vidref" || k === "multi"));
+  $("seedBox").classList.toggle("hidden", !(k === "vidref" || k === "multi" || k === "multiaudio"));
   $("vidBox").classList.toggle("hidden", k !== "vidref");
   $("durLabel").textContent = w.dur_label || "时长（秒）";
   // 图生图选 auto 时按主图自动适配尺寸，提示一下
@@ -177,12 +187,15 @@ function renderForm() {
 }
 
 function renderFormCounts(w) {
-  $("imgLabel").textContent = `参考图片（${images.length}/9）` +
+  const imgTxt = `参考图片（${images.length}/9）` +
     (w.max_images === 0 ? "，当前工作流不使用" : w.min_images ? `，至少${w.min_images}张` : "");
-  $("audLabel").textContent = `参考音频（${audios.length}/3）` +
+  const audTxt = `参考音频（${audios.length}/3）` +
     (w.max_audio === 0 ? "，当前工作流不使用" : w.min_audio ? `，至少${w.min_audio}段` : "");
-  $("vidLabel").textContent = `参考视频（${videos.length}/1）` +
+  const vidTxt = `参考视频（${videos.length}/1）` +
     (w.min_video ? `，至少${w.min_video}个` : "");
+  document.querySelectorAll(".js-img-label").forEach(l => l.textContent = imgTxt);
+  document.querySelectorAll(".js-aud-label").forEach(l => l.textContent = audTxt);
+  document.querySelectorAll(".js-vid-label").forEach(l => l.textContent = vidTxt);
 }
 
 // ---------- 文件 ----------
@@ -301,14 +314,26 @@ function measureVidDur(entry) {
   v.preload = "metadata";
   v.onloadedmetadata = () => { entry.dur = Math.round(v.duration); renderFiles(); };
   v.onerror = () => { entry.dur = 0; renderFiles(); setStatus(`参考视频无法解析: ${entry.name || "未知文件"}`, "error"); };
+  v.onerror = () => { entry.dur = 0; renderFiles(); };  // 读不出时置 0，提交时能拦下提示
   v.src = entry.dataUrl;
 }
 
+// 供资产库等外部来源直接把文件插入参考列表；返回错误串，空串表示成功
+function addRef(kind, item) {
+  const list = kind === "img" ? images : kind === "vid" ? videos : audios;
+  const max = kind === "img" ? MAX_IMG : kind === "vid" ? MAX_VID : MAX_AUD;
+  if (list.length >= max) return `参考${kind === "img" ? "图片" : kind === "vid" ? "视频" : "音频"}最多 ${max} 个`;
+  const entry = { name: item.name, dataUrl: item.dataUrl };
+  if (kind === "img") entry.slot = takeImgSlot();
+  list.push(entry);
+  if (kind === "vid") measureVidDur(entry);
+  renderFiles();
+  return "";
+}
+
 // 拖放区：自动识别图片 / 音频 / 视频（vidref 工作流下 MP4/WebM 归入参考视频，否则 MP4 仍按音频）
-const dz = $("dropZone");
-["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("over"); }));
-["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("over"); }));
-dz.addEventListener("drop", e => {
+// 生成页与模块页各有一个拖放区，逻辑复用
+function handleFileDrop(e) {
   const imgFiles = [], audFiles = [], vidFiles = [];
   const isVidRef = wf() && wf().kind === "vidref";
   for (const f of e.dataTransfer.files) {
@@ -321,7 +346,27 @@ dz.addEventListener("drop", e => {
   if (imgFiles.length) addFiles({ files: imgFiles, value: "" }, "img");
   if (audFiles.length) addFiles({ files: audFiles, value: "" }, "aud");
   if (vidFiles.length) addFiles({ files: vidFiles, value: "" }, "vid");
+}
+function wireDropZone(zone) {
+  ["dragenter", "dragover"].forEach(ev => zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(ev => zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.remove("over"); }));
+  zone.addEventListener("drop", handleFileDrop);
+}
+wireDropZone($("dropZone"));
+
+// Ctrl+V 直接粘贴剪贴板里的文件为参考（截图→参考图最顺手）；
+// 只在生成页生效，剪贴板同时有文字时文字优先（粘贴到输入框不受影响）
+window.addEventListener("paste", e => {
+  if ($("genPanel").classList.contains("hidden")) return;
+  const files = [...(e.clipboardData && e.clipboardData.files || [])];
+  if (!files.length) return;
+  const inText = e.target && /INPUT|TEXTAREA/.test(e.target.tagName);
+  const hasText = (e.clipboardData.getData("text/plain") || "").length > 0;
+  if (inText && hasText) return;
+  e.preventDefault();
+  handleFileDrop({ dataTransfer: { files } });
 });
+
 
 // 固定位置：返回当前未被占用的最小槽位号（从 1 开始），删除腾出的槽位优先复用
 function nextImgSlot() {
@@ -503,28 +548,77 @@ function makeEmptySlot(s) {
   return d;
 }
 
+// 音频 chip / 视频缩略图的构建（生成页与模块页两处容器复用）
+function makeAudChip(i) {
+  const d = document.createElement("div");
+  d.className = "chip";
+  d.innerHTML = `<span>🎵 ${esc(audios[i].name)}</span><div class="del" onclick="delFile('aud',${i})">×</div>`;
+  return d;
+}
+
+function makeVidPrev(i) {
+  const f = videos[i];
+  const d = document.createElement("div");
+  d.className = "vprev";
+  d.draggable = true;
+  d.ondragstart = e => {
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("application/x-h3ref", "vid:" + i);
+  };
+  d.appendChild(window.VPlayer.create(f.dataUrl));
+  const cap = document.createElement("div");
+  cap.className = "cap";
+  cap.title = f.name;
+  cap.textContent = f.name + (f.dur ? `（${f.dur}s）` : "");
+  d.appendChild(cap);
+  const del = document.createElement("div");
+  del.className = "del";
+  del.textContent = "×";
+  del.onclick = () => delFile("vid", i);
+  d.appendChild(del);
+  // 视频画面点击是播放/暂停，放大预览用左上角的 ⛶ 按钮
+  const zoom = document.createElement("div");
+  zoom.className = "zoom";
+  zoom.textContent = "⛶";
+  zoom.title = "放大预览";
+  zoom.onclick = () => pvOpen("vid", i);
+  d.appendChild(zoom);
+  // 拖视频文件到缩略图上直接覆盖该参考视频
+  d.ondragover = e => {
+    if (!hasFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    d.classList.add("drag-over");
+  };
+  d.ondragleave = () => d.classList.remove("drag-over");
+  d.ondrop = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    d.classList.remove("drag-over");
+    const f = [...(e.dataTransfer.files || [])].find(f => ACCEPT_VID.includes(sniffMime(f)));
+    if (!f) { setStatus("请拖入 MP4/WebM 视频", "error"); return; }
+    replaceRefFile("vid", i, f);
+  };
+  return d;
+}
+
 function renderFiles() {
   const w = wf();
-  const il = $("imgList"); il.innerHTML = "";
   const fixPos = $("fixPos").checked;
   const drag = { idx: -1 };
-  if (fixPos) {
-    // 按槽位号从小到大渲染，中间被删掉的槽位留空占位
-    const bySlot = new Map();
-    images.forEach((f, i) => { if (f.slot && !bySlot.has(f.slot)) bySlot.set(f.slot, i); });
-    const maxSlot = images.reduce((m, f) => Math.max(m, f.slot || 0), 0);
-    for (let s = 1; s <= maxSlot; s++) {
-      il.appendChild(bySlot.has(s) ? makeImgThumb(bySlot.get(s), s, fixPos, drag) : makeEmptySlot(s));
+  document.querySelectorAll(".js-img-list").forEach(il => {
+    il.innerHTML = "";
+    if (fixPos) {
+      // 按槽位号从小到大渲染，中间被删掉的槽位留空占位
+      const bySlot = new Map();
+      images.forEach((f, i) => { if (f.slot && !bySlot.has(f.slot)) bySlot.set(f.slot, i); });
+      const maxSlot = images.reduce((m, f) => Math.max(m, f.slot || 0), 0);
+      for (let s = 1; s <= maxSlot; s++) {
+        il.appendChild(bySlot.has(s) ? makeImgThumb(bySlot.get(s), s, fixPos, drag) : makeEmptySlot(s));
+      }
+    } else {
+      images.forEach((f, i) => il.appendChild(makeImgThumb(i, i + 1, fixPos, drag)));
     }
-  } else {
-    images.forEach((f, i) => il.appendChild(makeImgThumb(i, i + 1, fixPos, drag)));
-  }
-  const al = $("audList"); al.innerHTML = "";
-  audios.forEach((f, i) => {
-    const d = document.createElement("div");
-    d.className = "chip";
-    d.innerHTML = `<span>🎵 ${esc(f.name)}</span><div class="del" onclick="delFile('aud',${i})">×</div>`;
-    al.appendChild(d);
   });
   const vl = $("vidList");
   vl.querySelectorAll(".vpl").forEach(p => p.destroy && p.destroy()); // 释放旧播放器解码资源
@@ -572,6 +666,14 @@ function renderFiles() {
       replaceRefFile("vid", i, f);
     };
     vl.appendChild(d);
+  document.querySelectorAll(".js-aud-list").forEach(al => {
+    al.innerHTML = "";
+    audios.forEach((f, i) => al.appendChild(makeAudChip(i)));
+  });
+  document.querySelectorAll(".js-vid-list").forEach(vl => {
+    stopMedia(vl);          // 先停掉正在播放的参考视频，避免移除后仍在后台解码发声
+    vl.innerHTML = "";
+    videos.forEach((f, i) => vl.appendChild(makeVidPrev(i)));
   });
   if (w) renderFormCounts(w);
 }
@@ -605,66 +707,87 @@ function matchNow() {
   setStatus(`已匹配：${target.name}`);
 }
 
+// ---------- 参考文件内容标识（画布节点按它绑定，删图/重排/重启后重新加载都能找回同一文件） ----------
+// dataUrl 全文哈希对大视频太慢：采样 首/中/尾 各 1MB + 全长，FNV-1a；结果缓存在条目 _h 上
+function refHash(f) {
+  if (f._h) return f._h;
+  const s = f.dataUrl || "", n = s.length, CH = 1 << 20;
+  let h = 0x811c9dc5;
+  const mix = str => { for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } };
+  if (n <= CH * 3) mix(s);
+  else { mix(s.slice(0, CH)); const m = (n - CH) >> 1; mix(s.slice(m, m + CH)); mix(s.slice(-CH)); }
+  f._h = "h" + h.toString(36) + "." + n.toString(36);
+  return f._h;
+}
+
 // ---------- 提交 ----------
-let submitting = false; // 防连点：提交期间忽略重复点击
-async function submit() {
-  if (submitting) return;
-  submitting = true;
-  const w = wf(); if (!w) { setStatus("请选择工作流", "error"); submitting = false; return; }
+// 固定位置开启时按槽位号发送，删除腾出的空位用空串占位（后端跳过空串但保留 ref_image_N 的下标）；
+// 画布上的 AutoDL API 节点也复用这份参考图顺序
+function refImageUrls() {
+  if (!$("fixPos").checked) return images.map(f => f.dataUrl);
+  const bySlot = new Map(images.map(f => [f.slot, f.dataUrl]));
+  const maxSlot = Math.max(0, ...images.map(f => f.slot || 0));
+  const out = [];
+  for (let s = 1; s <= maxSlot; s++) out.push(bySlot.get(s) || "");
+  return out;
+}
+
+// 已组装好 payload 的提交出口：生成页 submit() 与画布 API 节点共用；返回是否提交成功
+async function submitPayload(payload, btnEl) {
+  const goBtn = btnEl || btn;
+  if (goBtn.disabled) return false;  // 提交中（或其它入口已在提交）直接拦截，防止重复计费提交
+  goBtn.disabled = true;
+  setStatus("提交中...");
+  let ok = false;
+  try {
+    const err = await window.goSubmit(JSON.stringify(payload));
+    if (err) setStatus(err, "error");
+    else ok = true;
+  } catch (e) {
+    setStatus("调用失败: " + e, "error");
+  }
+  goBtn.disabled = false;
+  return ok;
+}
+
+// promptOverride：模块生成页直接传入组装好的提示词提交；省略时用生成页提示词框。
+// btnEl：要禁用的生成按钮（模块页传入自己的按钮）
+async function submit(promptOverride, btnEl) {
+  const w = wf(); if (!w) { setStatus("请选择工作流", "error"); return; }
   saveSettings();
+  // 动作迁移按参考视频时长计费：元数据未读出（dur 为空/0）时提交会按 0 秒计，先拦下
+  if (w.kind === "vidref" && !(videos[0] && videos[0].dur > 0)) {
+    setStatus(videos[0] ? "视频时长读取中或读取失败，请稍候重试" : "请先添加参考视频", "error");
+    return;
+  }
+  const promptText = (promptOverride !== undefined ? promptOverride : $("prompt").value).trim();
   const seedStr = $("seed").value.trim();
   let seed = null;
-  if ((w.kind === "vidref" || w.kind === "multi") && seedStr !== "") {
+  if ((w.kind === "vidref" || w.kind === "multi" || w.kind === "multiaudio") && seedStr !== "") {
     seed = Number(seedStr);
-    if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); submitting = false; return; }
+    if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); return; }
   }
   if (w.kind === "vidref" && !(videos[0] && videos[0].dur)) {
     setStatus("参考视频缺失或时长未知，无法按秒计费", "error");
-    submitting = false;
     return;
-  }
-  const fixPos = $("fixPos").checked;
-  // 固定位置：按槽位号发送，删除腾出的空位用空串占位（后端跳过但保留 ref_image_N 的下标）
-  let imgUrls;
-  if (fixPos) {
-    // 按槽位号顺序发送，被删除腾出的空位用空串占位（后端跳过空串但保留 ref_image_N 的下标）
-    const bySlot = new Map(images.map(f => [f.slot, f.dataUrl]));
-    const maxSlot = Math.max(0, ...images.map(f => f.slot || 0));
-    imgUrls = [];
-    for (let s = 1; s <= maxSlot; s++) imgUrls.push(bySlot.get(s) || "");
-  } else {
-    imgUrls = images.map(f => f.dataUrl);
   }
   const payload = {
     platform: PLATFORM,
     workflow_id: w.id,
-    prompt: $("prompt").value.trim(),
+    prompt: promptText,
     duration: w.kind === "vidref" ? Math.round((videos[0] && videos[0].dur) || 0) : (+$("duration").value || w.dur_def),
     resolution: $("resolution").value,
     watermark: $("watermark").checked,
     prompt_extend: $("promptExtend").checked,
     self_correction: $("selfCorrection").checked,
     count: Math.min(Math.max(+$("genCount").value || 1, 1), MAX_GEN),
-    images: imgUrls,
+    images: refImageUrls(),
     audios: audios.map(f => f.dataUrl),
     videos: videos.map(f => f.dataUrl),
     seed
   };
-  if (!payload.prompt && w.kind !== "lipsync" && w.kind !== "vidref" && !(await dlgConfirm("提示词为空，仍要提交吗？"))) {
-    submitting = false;
-    return;
-  }
-  btn.disabled = true;
-  setStatus("提交中...");
-  try {
-    const err = await window.goSubmit(JSON.stringify(payload));
-    if (err) setStatus(err, "error");
-  } catch (e) {
-    setStatus("调用失败: " + e, "error");
-  } finally {
-    btn.disabled = false;
-    submitting = false;
-  }
+  if (!promptText && w.kind !== "lipsync" && w.kind !== "vidref" && !(await dlgConfirm("提示词为空，仍要提交吗？"))) return;
+  await submitPayload(payload, btnEl);
 }
 
 // ---- 任务队列（Go 侧推送完整快照） ----
@@ -677,10 +800,13 @@ const TASK_STATUS = {
 };
 let knownTaskIds = new Set();
 let terminalSeen = new Set();
+let TASKS = [];   // 最近一次队列快照（画布队列抽屉共用）
 
 window.onTasks = tasks => {
   tasks = tasks || [];
+  TASKS = tasks;
   renderTasks(tasks);
+  if (window.ncQueueTick) ncQueueTick(tasks);   // 画布队列抽屉：刷新角标与列表
   const ids = new Set(tasks.map(t => t.id));
   for (const id of knownTaskIds) if (!ids.has(id)) knownTaskIds.delete(id);
   for (const id of terminalSeen) if (!ids.has(id)) terminalSeen.delete(id);
@@ -692,8 +818,12 @@ window.onTasks = tasks => {
     if ((t.status === "SUCCESS" || t.status === "FAILED") && !terminalSeen.has(t.id)) {
       terminalSeen.add(t.id);
       beep(t.status === "SUCCESS" ? 880 : 220);
-      if (t.status === "SUCCESS") setStatus(`${t.id} 完成，已保存 ${(t.files || []).length} 个文件`, "ok");
+      if (t.status === "SUCCESS") {
+        setStatus(`${t.id} 完成，已保存 ${(t.files || []).length} 个文件`, "ok");
+        if ((t.files || []).length) previewTask(t);   // 完成即出结果预览，不用再点
+      }
       else setStatus(`${t.id} 失败: ${t.error}`, "error");
+      ncApiTaskDone(t);   // 画布 API 节点提交的任务：把结果更新到连着的输出视频节点（无 src 时内部直接返回）
       if (!$("historyPanel").classList.contains("hidden")) loadHistory();
     }
   }
@@ -743,12 +873,61 @@ function renderTasks(tasks) {
       d.onclick = () => previewTask(t);
     }
     el.appendChild(d);
+  // 生成页与模块页各有一份队列（.js-queue-box / .js-task-list），内容一致
+  document.querySelectorAll(".js-queue-box").forEach(b => b.classList.toggle("hidden", tasks.length === 0));
+  document.querySelectorAll(".js-task-list").forEach(el => {
+    el.innerHTML = "";
+    [...tasks].reverse().forEach(t => el.appendChild(makeTaskItem(t)));
   });
 }
 
-// 点击已完成任务：在下方预览区展示结果；图片点击可放大浏览（←/→ 在本次结果的图片间切换）
+function makeTaskItem(t) {
+  const [label, color] = TASK_STATUS[t.status] || [esc(t.status), "var(--text-dim)"];
+  const d = document.createElement("div");
+  d.className = "task-item";
+  d.innerHTML =
+    `<div class="trow"><span class="tseq">#${esc(t.id.replace(/^q/, ""))}</span><span class="tname">${esc(t.wf_name)}</span>` +
+    `<span class="tbadge" style="color:${color};border-color:${color}">${label}</span>` +
+    (t.elapsed ? `<span class="telapsed">${t.elapsed}s</span>` : "") +
+    (t.cost > 0 ? `<span class="tcost">预估 ¥${t.cost.toFixed(2)}</span>` : "") +
+    (t.status === "RUNNING" && t.remote_status ? `<span class="telapsed">${esc(t.remote_status)}</span>` : "") +
+    (t.status === "FAILED" || t.status === "CANCELED" ? `<button class="tcancel tretry">重试</button>` : "") +
+    `<button class="tcancel">删除</button>` +
+    `</div>` +
+    (t.prompt ? `<div class="tprompt" title="${esc(t.prompt)}">${esc(t.prompt)}</div>` : "") +
+    (t.error ? `<div class="terr">${esc(t.error)}</div>` : "");
+  const rb = d.querySelector(".tretry");
+  if (rb) rb.onclick = async e => {
+    e.stopPropagation();
+    const err = await window.goRetryTask(t.id);
+    if (err) setStatus(err, "error");
+    else setStatus(`已重新加入队列`, "ok");
+  };
+  const cb = d.querySelector(".tcancel:not(.tretry)");
+  if (cb) cb.onclick = async e => {
+    e.stopPropagation();
+    if (t.status === "QUEUED" || t.status === "RUNNING") {
+      let msg = `任务 #${t.id.replace(/^q/, "")} 未完成，确定要删除吗？`;
+      if (t.status === "RUNNING") msg += "\n（已提交到服务端的任务无法中断，删除后仍会在后台完成并写入历史）";
+      if (!(await dlgConfirm(msg, { title: "删除任务", danger: true }))) return;
+    }
+    const err = await window.goDeleteTask(t.id);
+    if (err) setStatus(err, "error");
+  };
+  if (t.status === "SUCCESS" && (t.files || []).length) {
+    d.classList.add("clickable");
+    d.title = "点击预览结果";
+    d.onclick = () => previewTask(t);
+  }
+  return d;
+}
+
+// 点击已完成任务：在下方预览区展示结果；
+// 图片点击可放大浏览（←/→ 在本次结果的图片间切换）
 function previewTask(t) {
   const pv = $("preview");
+  if (!pv) return;
+  stopMedia(pv);
   pv.innerHTML = "";
   const imgs = [];
   (t.files || []).forEach(f => {
@@ -764,6 +943,14 @@ function previewTask(t) {
     }
     if (FILE_BASE) {
       const el = makeMediaEl(src);
+    const name = fileName(f);   // t.files 存的是绝对路径，URL 只能取文件名部分
+    let zoomIdx = -1;
+    if (FILE_BASE && /\.(png|jpg|jpeg|webp)$/i.test(name)) {
+      zoomIdx = imgs.length;
+      imgs.push({ name, dataUrl: FILE_BASE + encodeURIComponent(name) });
+    }
+    if (FILE_BASE) {
+      const el = makeMediaEl(FILE_BASE + encodeURIComponent(name));
       if (zoomIdx >= 0) {
         el.style.cursor = "zoom-in";
         el.onclick = () => pvOpenList(imgs, zoomIdx);
@@ -786,10 +973,14 @@ async function clearFinishedTasks() {
 
 // 清空队列；运行中的任务无法中断会保留
 async function clearAllTasks() {
-  const r = JSON.parse(await window.goClearAllTasks());
-  let msg = `已清除 ${r.removed} 个任务`;
-  if (r.running > 0) msg += `，${r.running} 个运行中的任务保留`;
-  setStatus(msg, "ok");
+  try {
+    const r = JSON.parse(await window.goClearAllTasks());
+    let msg = `已清除 ${r.removed} 个任务`;
+    if (r.running > 0) msg += `，${r.running} 个运行中的任务保留`;
+    setStatus(msg, "ok");
+  } catch (e) {
+    setStatus("清空队列失败: " + (e && e.message || e), "error");
+  }
 }
 
 // ---------- 预设 ----------

@@ -55,7 +55,8 @@ function renderPromptLib() {
     foot.appendChild(mkBtn("编辑", () => openPromptEditor(e.id), "hist-del"));
     foot.appendChild(mkBtn("删除", async () => {
       if (!(await dlgConfirm(`删除提示词"${e.name}"？`, { danger: true }))) return;
-      await window.goDeletePrompt(e.id);
+      const err = await window.goDeletePrompt(e.id);
+      if (err) { plibStatus("删除失败: " + goErr(err), "error"); return; }
       loadPromptLib();
     }, "hist-del"));
 
@@ -130,7 +131,7 @@ async function savePromptEntry() {
     image: editingImage,
     media_file: editingMediaFile
   }));
-  if (err) { plibEditMsg("保存失败: " + err); return; }
+  if (err) { plibEditMsg("保存失败: " + goErr(err)); return; }
   closePromptEditor();
   plibStatus(`已保存提示词：${name}`, "ok");
   loadPromptLib();
@@ -164,6 +165,55 @@ async function importFromPresets(name) {
   if (r.startsWith("!")) { plibStatus(r.slice(1), "error"); return; }
   plibStatus(r, "ok");
   loadPromptLib();
+}
+
+// ---------- 生成页"插入提示词"速选弹层：点一条插入到提示词框光标处 ----------
+async function showQuickPrompts() {
+  await loadPromptLib();   // 弹层直接用最新数据（PLIB 顺带刷新，回提示词页也不用再拉）
+  $("plibQuickFilter").value = "";
+  renderQuickPrompts();
+  $("plibQuickMask").classList.remove("hidden");
+}
+
+function renderQuickPrompts() {
+  const el = $("plibQuickList");
+  el.innerHTML = "";
+  const kw = ($("plibQuickFilter").value || "").trim().toLowerCase();
+  const list = PLIB.filter(e => (e.content || "").trim())
+    .filter(e => !kw || e.name.toLowerCase().includes(kw) || e.content.toLowerCase().includes(kw));
+  if (!list.length) {
+    el.innerHTML = '<div class="hist-empty">提示词库为空——先到「提示词」标签页新建或导入</div>';
+    return;
+  }
+  list.forEach(e => {
+    const d = document.createElement("div");
+    d.className = "preset-item";
+    d.innerHTML =
+      `<div style="min-width:0"><div class="pname">${esc(e.name)}</div>` +
+      `<div class="pmeta">${esc((e.content || "").slice(0, 60))}</div></div>` +
+      `<span class="psave">插入</span>`;
+    d.title = e.content || "";
+    d.onclick = () => insertPromptAtCursor(e);
+    el.appendChild(d);
+  });
+}
+
+// 插入到提示词框光标处（无光标则追加到末尾），前后自动补换行避免与既有文字粘连
+function insertPromptAtCursor(e) {
+  const content = (e.content || "").trim();
+  if (!content) return;
+  const ta = promptEl;
+  const cur = ta.value;
+  const s = ta.selectionStart ?? cur.length, t = ta.selectionEnd ?? cur.length;
+  const pre = cur.slice(0, s), post = cur.slice(t);
+  const ins = (pre && !pre.endsWith("\n") ? "\n" : "") + content + (post && !post.startsWith("\n") ? "\n" : "");
+  ta.setRangeText(ins, s, t, "end");
+  setPrompt(ta.value);   // 统一走自适应高度 + 字数统计
+  saveSettings();
+  $("plibQuickMask").classList.add("hidden");
+  showTab("gen");
+  ta.focus();
+  setStatus(`已插入提示词：${e.name}`, "ok");
 }
 
 // 历史记录 → 提示词库：内容取历史 prompt，预览取第一个生成结果文件
