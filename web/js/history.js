@@ -10,6 +10,7 @@ async function loadHistory() {
   try { histEntries = JSON.parse(await window.goGetHistory()) || []; } catch (e) { histEntries = []; }
   histTotalCost = histEntries.reduce((s, e) => s + (e.cost || 0), 0);
   $("histTotal").textContent = `累计消费 ¥${histTotalCost.toFixed(2)}`;
+  grid.querySelectorAll(".vpl").forEach(p => p.destroy && p.destroy()); // 释放旧记录中的视频解码资源
   grid.innerHTML = "";
   grid._cards = [];
   histShown = 0;
@@ -43,7 +44,7 @@ function buildHistCard(e) {
     const el = makeMediaEl(FILE_BASE + encodeURIComponent(fileName(okFile)));
     // 图片点击放大浏览（可在该记录的多张结果间切换）；视频点击是播放/暂停，走播放器自身全屏
     const imgs = (e.files || []).filter(Boolean)
-      .map(f => ({ name: fileName(f), dataUrl: FILE_BASE + encodeURIComponent(fileName(f)) }))
+      .map(f => ({ name: fileName(f), dataUrl: FILE_BASE + mediaUrl(f) }))
       .filter(f => /\.(png|jpg|jpeg|webp)$/i.test(f.name));
     if (imgs.length && el.tagName === "IMG") {
       el.style.cursor = "zoom-in";

@@ -46,8 +46,9 @@ async function onPlatformChange() { await loadPlatform($("platform").value); }
 let settingsReady = false;
 
 async function loadPlatform(pid) {
-  PLATFORM = pid;
   const d = JSON.parse(await window.goGetCatalog(pid));
+  if ($("platform").value !== pid) return; // 用户已切换平台：丢弃过期响应，避免旧目录覆盖新选择
+  PLATFORM = pid;
   if (d.error) { setStatus(d.error, "error"); return; }
   CATALOG = d.workflows; DEFAULTS = d;
   FILE_BASE = d.file_base || "";
@@ -299,6 +300,7 @@ function measureVidDur(entry) {
   const v = document.createElement("video");
   v.preload = "metadata";
   v.onloadedmetadata = () => { entry.dur = Math.round(v.duration); renderFiles(); };
+  v.onerror = () => { entry.dur = 0; renderFiles(); setStatus(`参考视频无法解析: ${entry.name || "未知文件"}`, "error"); };
   v.src = entry.dataUrl;
 }
 
@@ -524,7 +526,9 @@ function renderFiles() {
     d.innerHTML = `<span>🎵 ${esc(f.name)}</span><div class="del" onclick="delFile('aud',${i})">×</div>`;
     al.appendChild(d);
   });
-  const vl = $("vidList"); vl.innerHTML = "";
+  const vl = $("vidList");
+  vl.querySelectorAll(".vpl").forEach(p => p.destroy && p.destroy()); // 释放旧播放器解码资源
+  vl.innerHTML = "";
   videos.forEach((f, i) => {
     const d = document.createElement("div");
     d.className = "vprev";
@@ -602,14 +606,22 @@ function matchNow() {
 }
 
 // ---------- 提交 ----------
+let submitting = false; // 防连点：提交期间忽略重复点击
 async function submit() {
-  const w = wf(); if (!w) { setStatus("请选择工作流", "error"); return; }
+  if (submitting) return;
+  submitting = true;
+  const w = wf(); if (!w) { setStatus("请选择工作流", "error"); submitting = false; return; }
   saveSettings();
   const seedStr = $("seed").value.trim();
   let seed = null;
   if ((w.kind === "vidref" || w.kind === "multi") && seedStr !== "") {
     seed = Number(seedStr);
-    if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); return; }
+    if (!Number.isInteger(seed)) { setStatus("Seed 必须是整数", "error"); submitting = false; return; }
+  }
+  if (w.kind === "vidref" && !(videos[0] && videos[0].dur)) {
+    setStatus("参考视频缺失或时长未知，无法按秒计费", "error");
+    submitting = false;
+    return;
   }
   const fixPos = $("fixPos").checked;
   // 固定位置：按槽位号发送，删除腾出的空位用空串占位（后端跳过但保留 ref_image_N 的下标）
@@ -638,7 +650,10 @@ async function submit() {
     videos: videos.map(f => f.dataUrl),
     seed
   };
-  if (!payload.prompt && w.kind !== "lipsync" && w.kind !== "vidref" && !(await dlgConfirm("提示词为空，仍要提交吗？"))) return;
+  if (!payload.prompt && w.kind !== "lipsync" && w.kind !== "vidref" && !(await dlgConfirm("提示词为空，仍要提交吗？"))) {
+    submitting = false;
+    return;
+  }
   btn.disabled = true;
   setStatus("提交中...");
   try {
@@ -646,8 +661,10 @@ async function submit() {
     if (err) setStatus(err, "error");
   } catch (e) {
     setStatus("调用失败: " + e, "error");
+  } finally {
+    btn.disabled = false;
+    submitting = false;
   }
-  btn.disabled = false;
 }
 
 // ---- 任务队列（Go 侧推送完整快照） ----
@@ -735,6 +752,7 @@ function previewTask(t) {
   pv.innerHTML = "";
   const imgs = [];
   (t.files || []).forEach(f => {
+    if (!f) return; // 任务快照里可能出现空项，跳过避免 fileName 抛错
     // 静态服务把 /files/ 映射到输出目录本身，只能用文件名，
     // 传全路径会变成 /files/E:%5Cgithub%5C... 而 404
     const name = fileName(f);
@@ -902,10 +920,13 @@ async function presetToFormList(list) {
   return out;
 }
 
+let presetToken = 0; // 预设加载令牌：只应用最后一次请求的结果，丢弃过期响应
 async function applyPreset(p) {
+  const token = ++presetToken;
   if (p.platform && p.platform !== PLATFORM) {
     $("platform").value = p.platform;
     await loadPlatform(p.platform);
+    if (token !== presetToken || PLATFORM !== p.platform) return;
   }
   if (CATALOG.some(x => x.id === p.workflow_id)) selectWorkflow(p.workflow_id);
   setPrompt(p.prompt || "");
@@ -922,11 +943,17 @@ async function applyPreset(p) {
   $("selfCorrection").checked = typeof p.self_correction === "boolean" ? p.self_correction : $("selfCorrection").checked;
   if (p.count) $("genCount").value = Math.min(Math.max(p.count, 1), MAX_GEN);
   $("fixPos").checked = !!p.fix_pos;
-  images = await presetToFormList(p.images);
+  const imgs = await presetToFormList(p.images);
+  if (token !== presetToken) return;
+  images = imgs;
   // 旧预设没有记录槽位号（或槽位号重复），按顺序补齐，保留有效的空位布局
   normalizeSlots();
-  audios = await presetToFormList(p.audios);
-  videos = await presetToFormList(p.videos);
+  const auds = await presetToFormList(p.audios);
+  if (token !== presetToken) return;
+  audios = auds;
+  const vids = await presetToFormList(p.videos);
+  if (token !== presetToken) return;
+  videos = vids;
   $("presetName").value = p.name || "";
   renderFiles();
   saveSettings();

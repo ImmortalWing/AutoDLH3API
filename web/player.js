@@ -134,7 +134,23 @@
       if (document.fullscreenElement) document.exitFullscreen();
       else if (box.requestFullscreen) box.requestFullscreen();
     };
-    return box;
+    // 解码失败：显示提示并禁用控制，避免一直停在 loading 状态
+    v.addEventListener("error", () => {
+      timeEl.textContent = "无法播放该视频";
+      playBtn.disabled = true;
+      rateBtn.disabled = true;
+      vol.disabled = true;
+      if (typeof setStatus === "function") setStatus("无法播放该视频", "error");
+    });
+    return Object.assign(box, {
+      // 释放解码资源：暂停并清空 src，随后从 DOM 移除；调用方在销毁/切页处调用
+      destroy() {
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+        box.remove();
+      }
+    });
   }
 
   window.VPlayer = { create };

@@ -38,11 +38,15 @@ function toggleToken() {
 }
 
 async function saveConfig() {
+  const conc = +$("setConcurrency").value;
+  const to = +$("setTimeout").value;
+  if (!Number.isInteger(conc) || conc < 1 || conc > 16) { setStatusSet("并发数须为 1–16 的整数", "error"); return; }
+  if (!Number.isInteger(to) || to < 60) { setStatusSet("超时须为 ≥ 60 的整数（秒）", "error"); return; }
   const err = await window.goSaveConfig(JSON.stringify({
     platform: PLATFORM,
     token: $("setToken").value.trim(),
-    concurrency: +$("setConcurrency").value || 0,
-    timeout_sec: +$("setTimeout").value || 0
+    concurrency: conc,
+    timeout_sec: to
   }));
   if (err) { setStatusSet("保存失败: " + err, "error"); return; }
   setStatusSet("已保存：Token、超时与并发数均已立即生效", "ok");

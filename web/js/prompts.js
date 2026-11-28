@@ -15,6 +15,7 @@ async function loadPromptLib() {
 
 function renderPromptLib() {
   const grid = $("plibGrid");
+  grid.querySelectorAll(".vpl").forEach(p => p.destroy && p.destroy()); // 释放旧卡片中的视频解码资源
   grid.innerHTML = "";
   grid._cards = [];
   const kw = ($("plibFilter").value || "").trim().toLowerCase();
@@ -92,6 +93,7 @@ const plibPresetMask = wireModal("plibPresetMask", () => $("plibPresetMask").cla
 
 function renderPlibImgPreview() {
   const el = $("plibImgPreview");
+  el.querySelectorAll(".vpl").forEach(p => p.destroy && p.destroy()); // 释放旧预览中的视频解码资源
   el.innerHTML = "";
   if (editingImage && PROMPTS_BASE) {
     const img = document.createElement("img");

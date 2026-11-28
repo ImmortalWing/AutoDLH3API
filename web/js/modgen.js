@@ -165,9 +165,11 @@ function buildModPrompt() {
   return blocks.join("\n\n");
 }
 
-function assembleModPrompt() {
+async function assembleModPrompt() {
   const text = buildModPrompt();
   if (!text) { setStatus("各模块都是空的，先写点内容", "error"); return; }
+  // 覆盖前确认：避免用户手写的自定义提示词被模块内容静默冲掉
+  if ($("prompt").value.trim() && !(await dlgConfirm("将用模块内容覆盖当前提示词，继续？"))) return;
   setPrompt(text);
   saveSettings();
   showTab("gen");

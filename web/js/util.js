@@ -62,7 +62,10 @@ function makeMediaEl(src) {
   return el;
 }
 
-function fileName(p) { return p.split(/[\\/]/).pop(); }
+function fileName(p) { return String(p ?? "").split(/[\\/]/).pop(); }
+
+// 文件引用 → 编码后的文件名（供拼 FILE_BASE 前缀）；容忍 null/undefined 与全路径
+function mediaUrl(p) { return encodeURIComponent(fileName(p)); }
 
 // ---------- 放大预览（参考图 / 参考视频 / 生成结果共用 #previewMask 遮罩） ----------
 // 图片：滚轮缩放（以光标为锚点）、按住拖动平移、双击在 适应/1:1 间切换、← → 切张
@@ -89,6 +92,7 @@ function pvOpenList(items, idx) {
   $("previewMask").classList.remove("hidden");
 }
 function pvClose() {
+  $("previewBox").querySelectorAll(".vpl").forEach(p => p.destroy && p.destroy());
   $("previewMask").classList.add("hidden");
   $("previewBox").innerHTML = "";  // 销毁播放器，停止视频解码
   PV.drag = null;
@@ -101,6 +105,7 @@ function pvRender() {
   const list = pvList(), item = list[PV.idx];
   if (!item) { pvClose(); return; }
   const box = $("previewBox");
+  box.querySelectorAll(".vpl").forEach(p => p.destroy && p.destroy()); // 释放旧播放器解码资源
   box.innerHTML = "";
   PV.fit = 1;
   if (PV.kind === "vid") {
