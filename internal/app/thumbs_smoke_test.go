@@ -12,7 +12,10 @@ import (
 func TestThumbSmoke(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "big.png")
-	data, _ := os.ReadFile("../../assets/0bbcee22bd6b2bb74bd6.png")
+	data, err := os.ReadFile("../../assets/0bbcee22bd6b2bb74bd6.png")
+	if err != nil {
+		t.Skip("no sample asset:", err)
+	}
 	if err := os.WriteFile(src, data, 0o644); err != nil {
 		t.Skip("no sample asset:", err)
 	}
